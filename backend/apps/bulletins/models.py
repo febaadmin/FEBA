@@ -146,13 +146,13 @@ class Bulletin(models.Model):
         if self.comment_updated_at and self.comment_updated_at > self.generated_at:
             return True
         from apps.grades.models import GradeHistory
-        filtre = {"grade__student_id": self.student_id, "grade__school_year_id": self.school_year_id,
-                  "changed_at__gt": self.generated_at}
+        qs = GradeHistory.objects.filter(grade__student_id=self.student_id, grade__school_year_id=self.school_year_id,
+                                         changed_at__gt=self.generated_at)
         if self.period == "annual":
-            filtre["grade__period__in"] = TRIMESTRES      # l'annuel dépend de tous les trimestres
-        else:
-            filtre.update({"grade__period": self.period, "grade__bulletin": self.numero})
-        return GradeHistory.objects.filter(**filtre).exists()
+            return qs.filter(grade__period__in=TRIMESTRES).exists()   # l'annuel dépend de tous les trimestres
+        # Une note déplacée vers l'autre bulletin périme aussi le bulletin QU'ELLE A QUITTÉ.
+        return qs.filter(models.Q(grade__period=self.period, grade__bulletin=self.numero)
+                         | models.Q(old_period=self.period, old_bulletin=self.numero)).exists()
 
 
 class BulletinVersion(models.Model):

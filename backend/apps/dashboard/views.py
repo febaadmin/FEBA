@@ -251,6 +251,7 @@ class TeacherDashboardView(APIView):
                     "subject": g.subject.name,
                     "value": float(g.value),
                     "period": g.period,
+                    "bulletin": g.bulletin,
                     "date": str(g.graded_at or g.created_at.date()),
                 }
                 for g in recent_grades
@@ -488,6 +489,7 @@ class StudentDashboardView(APIView):
                     "subject": g.subject.name,
                     "value": float(g.value),
                     "period": g.period,
+                    "bulletin": g.bulletin,
                     "coefficient": g.subject.coefficient,
                 }
                 for g in recent_grades

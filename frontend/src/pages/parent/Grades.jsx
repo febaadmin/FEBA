@@ -7,6 +7,7 @@
  *  3. Cartes de synthèse par enfant avant le tableau de notes
  */
 import { useState } from "react";
+import { rattachementCourt } from "../../utils/bulletins";
 import { useQuery } from "@tanstack/react-query";
 import { gradesAPI, parentsAPI, schoolsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
@@ -134,8 +135,7 @@ export default function ParentGrades() {
   const cols = [
     { key: "student", label: t("Élève"),       accessor: "student_name" },
     { key: "subject", label: t("Matière"),     accessor: "subject_name" },
-    { key: "period",  label: t("Période"),     render: r => <span className="whitespace-nowrap">{r.period_label || r.period}{
-      (r.bulletin > 1 || grades.some(g => g.period === r.period && g.school_year === r.school_year && g.bulletin > 1)) ? ` · B${r.bulletin || 1}` : ""}</span> },
+    { key: "period",  label: t("Période"),     render: r => <span className="whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span> },
     { key: "value",   label: t("Note"),        render: r => <span className={noteColor(r.value)}>{r.value}/20</span> },
     { key: "coeff",   label: t("Coeff"),       accessor: "subject_coefficient" },
     { key: "appr",    label: t("Appréciation"),accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },

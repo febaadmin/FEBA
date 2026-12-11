@@ -9,6 +9,7 @@
  *  - Affiche la moyenne par matière (via endpoint averages with by_subject)
  */
 import { useState } from "react";
+import { rattachementCourt } from "../../utils/bulletins";
 import { useQuery } from "@tanstack/react-query";
 import { gradesAPI, schoolsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
@@ -102,13 +103,11 @@ export default function StudentGrades() {
   };
 
   // Le numéro du bulletin n'est affiché que pour un trimestre qui en a deux.
-  const bulletinsDouble = (p) => Object.keys(avgByPeriod.find((x) => x.period === p)?.bulletins || {}).length > 1;
 
   const cols = [
     { key: "subject", label: t("Matière"),      accessor: "subject_name" },
     { key: "coeff",   label: t("Coeff"),         accessor: "subject_coefficient" },
-    { key: "period",  label: t("Période"),       render: r => (["T1", "T2", "T3"].includes(r.period) && r.bulletin > 1) || bulletinsDouble(r.period)
-        ? <span className="whitespace-nowrap">{r.period} · B{r.bulletin || 1}</span> : r.period },
+    { key: "period",  label: t("Période"),       render: r => <span className="whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span> },
     {
       key: "note_type", label: t("Type"),
       render: r => (
