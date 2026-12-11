@@ -119,9 +119,17 @@ export default async function () {
   const ecranErreur = await s.getByText("Une erreur est survenue.").count();
   ok(S, "module introuvable : rechargement unique puis page affichée", coupes >= 1 && ecranErreur === 0 && s.url().includes("/messages"), `coupes=${coupes} erreur=${ecranErreur} ${s.url()}`);
   const js = await jeton("superadmin");
-  const recents = (await api("GET", "/incidents/?module=frontend", js)).donnees.results || [];
-  const details = await Promise.all(recents.slice(0, 5).map((i) => api("GET", `/incidents/${i.id}/`, js).then((r) => r.donnees)));
-  const recentes = details.filter((d) => Date.parse(d.last_seen_at || d.created_at) > debutChunk - 2000);
+  // L'incident est envoyé en arrière-plan et peut être regroupé avec un incident identique
+  // plus ancien (seul « vu pour la dernière fois » change) : on attend jusqu'à 15 s et on
+  // regarde les 50 incidents récents, pas les 5 premiers créés.
+  let recentes = [];
+  for (let essai = 0; essai < 6; essai++) {
+    const recents = (await api("GET", "/incidents/?module=frontend", js)).donnees.results || [];
+    const details = await Promise.all(recents.slice(0, 50).map((i) => api("GET", `/incidents/${i.id}/`, js).then((r) => r.donnees)));
+    recentes = details.filter((d) => Date.parse(d.last_seen_at || d.created_at) > debutChunk - 2000);
+    if (recentes.some((d) => JSON.stringify(d).includes("version périmée"))) break;
+    await s.waitForTimeout(2500);
+  }
   ok(S, "incident « version périmée » enregistré côté serveur", recentes.some((d) => JSON.stringify(d).includes("version périmée")));
   ok(S, "aucune erreur d'affichage trompeuse après le rechargement", !recentes.some((d) => JSON.stringify(d).includes("Erreur d'affichage")),
     recentes.map((d) => d.message || d.title).join(" | "));
