@@ -35,4 +35,20 @@ la note », tracer et recalculer.
 
 ## C. Tests
 
-Voir la section « Résultats » ci-dessous (remplie avec les résultats réels).
+Résultats réels du 11/12/2026 (poste local ; la CI GitHub refait backend, frontend et E2E).
+
+| Contrôle | Résultat |
+|---|---|
+| Tests ajoutés `test_reaffectation_bulletin.py` (cas 1 à 14, atomicité, PDF périmés, restauration, migration 0014 → 0016 réelle) | 14/14 (PostgreSQL) |
+| Suite backend PostgreSQL | 2484 réussis, 6 ignorés, 15 échecs LibreOffice/git (identiques sur `main` en local, réussis en CI) |
+| Suite backend SQLite (code final) | 2477 réussis, 14 ignorés, mêmes 15 échecs |
+| `makemigrations --check` | aucun changement manquant |
+| Migration 0016 : application, retour à 0015, réapplication (base de démonstration) | OK ; 2400 notes, toutes T1/T2/T3 · B1, aucune anomalie |
+| `verifier_bulletins_notes` lancé deux fois | résultat identique, aucune écriture |
+| Vitest | 99 fichiers, 665 tests réussis |
+| ESLint | 0 erreur (68 avertissements, inchangés) |
+| Build | OK |
+| E2E `reaffectation` | 16/16 (détail, modification, enregistrement, liste, calculs, historique, retour B1, responsive 320–1440 px) |
+| E2E campagne complète | tous scénarios réussis après correction de deux tests fragiles (barre < 1 px du tableau des paiements ; incident « version périmée » regroupé) |
+| Audit responsive (134 pages × 9 largeurs) | 0 défaut d'affichage ; 1 délai de chargement sous charge machine, revérifié : rôle administrateur 42 pages × 9 largeurs, 0 constat |
+| ZIP extrait : dépendances, migrations, tests backend clés, Vitest, ESLint, build, E2E (serveur lancé depuis l'archive) | 155 tests backend, 665 Vitest, build OK, E2E 68/68 |
