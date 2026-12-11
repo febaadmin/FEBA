@@ -22,6 +22,8 @@ import BulkGradeModal from "../../components/grades/BulkGradeModal";
 import { isValidGrade, gradePayloadValue } from "../../utils/gradeInput";
 import { extractApiError } from "../../utils/errors";
 import { t, dateLocale } from "../../i18n";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
+import ChoixBulletin from "../../components/bulletins/ChoixBulletin";
 
 import { ageColumn, studentOptionLabel } from "../../utils/age";
 const NOTE_TYPES = [
@@ -37,6 +39,8 @@ export default function TeacherGrades() {
   const qc = useQueryClient();
   const [period,       setPeriod]       = useState("T1");
   const [filterClass,  setFilterClass]  = useState("");
+  // Bulletin du trimestre filtré ("" = tous) : proposé seulement si le trimestre en a deux.
+  const [bulletin,     setBulletin]     = useState("");
   const [modalOpen,    setModalOpen]    = useState(false);
   const [bulkOpen,     setBulkOpen]     = useState(false);
   const [viewItem,     setViewItem]     = useState(null);
@@ -45,8 +49,8 @@ export default function TeacherGrades() {
   const [deleteItem,   setDeleteItem]   = useState(null);
   const suppressionEnCours = useRef(false);
 
-  const { register, handleSubmit, reset, control, watch, formState: { errors } } = useForm({
-    defaultValues: { period: "T1", note_type: "devoir" },
+  const { register, handleSubmit, reset, control, watch, setValue, formState: { errors } } = useForm({
+    defaultValues: { period: "T1", bulletin: 1, note_type: "devoir" },
   });
 
   /* ── Données ───────────────────────────────────────────────────────────── */
@@ -58,6 +62,11 @@ export default function TeacherGrades() {
 
   const years       = yearsData?.data?.results || yearsData?.data || [];
   const currentYear = years.find(y => y.is_current);
+  // Nombre de bulletins de chaque trimestre : configuration de l'année (serveur).
+  const config = useConfigurationBulletins(currentYear?.id);
+  const configSaisie = useConfigurationBulletins(watch("school_year") || currentYear?.id);
+  const periodeSaisie = watch("period");
+  const bulletinSaisi = Number(watch("bulletin")) || 1;
   const students    = studData?.data?.results  || studData?.data  || [];
   const rawSubjects = subjData?.data;
   const subjects    = Array.isArray(rawSubjects) ? rawSubjects : (rawSubjects?.results || []);
@@ -66,6 +75,7 @@ export default function TeacherGrades() {
   /* ── Notes avec filtres year + period ─────────────────────────────────── */
   const gradesQuery = {
     ...(period      && period !== "all" && { period }),
+    ...(period && bulletin && config.numeros(period).length > 1 && { bulletin }),
     ...(currentYear && { school_year: currentYear.id }),
     ...(filterClass && { student__current_class: filterClass }),
   };
@@ -112,7 +122,7 @@ export default function TeacherGrades() {
       qc.invalidateQueries({ queryKey: ["teacher-grades"] });
       toast.success(t("Note enregistrée !"));
       setModalOpen(false);
-      reset({ period: "T1", note_type: "devoir" });
+      reset({ period: "T1", bulletin: 1, note_type: "devoir" });
     },
     onError: (e) => toast.error(extractApiError(e)),
   });
@@ -123,7 +133,7 @@ export default function TeacherGrades() {
       qc.invalidateQueries({ queryKey: ["teacher-grades"] });
       toast.success(t("Note modifiée !"));
       setEditItem(null); setModalOpen(false);
-      reset({ period: "T1", note_type: "devoir" });
+      reset({ period: "T1", bulletin: 1, note_type: "devoir" });
     },
     onError: (e) => toast.error(extractApiError(e)),
   });
@@ -146,13 +156,13 @@ export default function TeacherGrades() {
 
   const openEdit = (g) => {
     setEditItem(g);
-    reset({ value: g.value, period: g.period, note_type: g.note_type || "devoir", comment: g.comment, justification: "" });
+    reset({ value: g.value, period: g.period, bulletin: g.bulletin || 1, note_type: g.note_type || "devoir", comment: g.comment, justification: "" });
     setModalOpen(true);
   };
 
   const openCreate = () => {
     setEditItem(null);
-    reset({ period: period !== "all" ? period : "T1", note_type: "devoir" });
+    reset({ period: period !== "all" ? period : "T1", bulletin: Number(bulletin) || 1, note_type: "devoir" });
     setModalOpen(true);
   };
 
@@ -160,12 +170,14 @@ export default function TeacherGrades() {
     // V7 : la note est normalisée (virgule → point) sans jamais être altérée ;
     // « 10 » reste « 10 ». La valeur envoyée = exactement la valeur saisie.
     const value = gradePayloadValue(d.value);
+    // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
+    const numero = configSaisie.numeros(d.period).includes(Number(d.bulletin)) ? Number(d.bulletin) : 1;
     if (editItem) {
-      updateMut.mutate({ id: editItem.id, data: { value, period: d.period, note_type: d.note_type, comment: d.comment, justification: d.justification } });
+      updateMut.mutate({ id: editItem.id, data: { value, period: d.period, bulletin: numero, note_type: d.note_type, comment: d.comment, justification: d.justification } });
     } else {
       // V8 : le poids d'une évaluation vaut toujours 1 — envoyé
       // explicitement, jamais repris d'un état de formulaire.
-      const payload = { ...d, value, note_coefficient: 1 };
+      const payload = { ...d, value, bulletin: numero, note_coefficient: 1 };
       if (!payload.school_year && currentYear) payload.school_year = currentYear.id;
       createMut.mutate(payload);
     }
@@ -176,7 +188,8 @@ export default function TeacherGrades() {
     ageColumn("student_age"),
     { key: "class",            label: t("Classe"),        render: r => r.student_class || r.class_name || "-" },
     { key: "subject",          label: t("Matière"),      accessor: "subject_name" },
-    { key: "period",           label: t("Période"),      accessor: "period" },
+    { key: "period",           label: t("Période"),      render: r => (["T1", "T2", "T3"].includes(r.period) && (config.numeros(r.period).length > 1 || r.bulletin > 1))
+        ? <span className="whitespace-nowrap">{r.period} · B{r.bulletin || 1}</span> : r.period },
     { key: "note_type",        label: t("Type"),         render: r => r.note_type_label || r.note_type || "-" },
     { key: "value",            label: t("Note"),         render: r => <span className={nc(r.value)}>{r.value}/20</span> },
     { key: "appr",             label: t("Appréciation"), accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
@@ -217,6 +230,7 @@ export default function TeacherGrades() {
         classOptions={classOpts}
         schoolYearId={currentYear?.id}
         periodDefault={period !== "all" ? period : "T1"}
+        bulletinDefault={Number(bulletin) || 1}
       />
 
       {/* Alerte si aucun élève trouvé */}
@@ -234,11 +248,15 @@ export default function TeacherGrades() {
       <div className="card flex gap-3 flex-wrap items-center">
         <span className="text-sm font-medium text-slate-600">{t("Période :")}</span>
         {["all","T1","T2","T3","exam"].map(p => (
-          <button key={p} onClick={() => setPeriod(p)}
+          <button key={p} onClick={() => { setPeriod(p); setBulletin(""); }}
             className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${period === p ? "bg-primary text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
             {p === "all" ? "Toutes" : p === "exam" ? "Examen" : p}
           </button>
         ))}
+        {period !== "all" && config.numeros(period).length > 1 && (
+          <ChoixBulletin periode={period} numeros={config.numeros} value={bulletin} toutes onChange={setBulletin}
+            testid="filtre-bulletin" className="input text-sm w-auto" />
+        )}
         <div className="ml-auto min-w-48">
           <select value={filterClass} onChange={e => setFilterClass(e.target.value)}
             className="input text-sm w-full">
@@ -283,7 +301,7 @@ export default function TeacherGrades() {
 
       {/* Modal saisie / modification */}
       <Modal open={modalOpen}
-        onClose={() => { setModalOpen(false); setEditItem(null); reset({ period: "T1", note_type: "devoir" }); }}
+        onClose={() => { setModalOpen(false); setEditItem(null); reset({ period: "T1", bulletin: 1, note_type: "devoir" }); }}
         title={editItem ? t("Modifier la note") : t("Saisir une note")}>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           {!editItem && (
@@ -340,6 +358,14 @@ export default function TeacherGrades() {
             </div>
           </div>
 
+          {["T1", "T2", "T3"].includes(periodeSaisie) && (
+            <div>
+              <label className="label" htmlFor="saisie-bulletin">{t("Bulletin *")}</label>
+              <ChoixBulletin id="saisie-bulletin" periode={periodeSaisie} numeros={configSaisie.numeros}
+                value={bulletinSaisi} onChange={(v) => setValue("bulletin", v)} testid="saisie-bulletin" className="input" />
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="label">{t("Type de note *")}</label>
@@ -357,7 +383,7 @@ export default function TeacherGrades() {
           <div><label className="label">{t("Justification")}</label><textarea {...register("justification")} className="input" rows={2} placeholder={t("Raison de la saisie ou modification…")} /></div>
 
           <div className="flex gap-3 justify-end pt-2">
-            <button type="button" onClick={() => { setModalOpen(false); setEditItem(null); reset({ period: "T1", note_type: "devoir" }); }} className="btn-secondary">{t("Annuler")}</button>
+            <button type="button" onClick={() => { setModalOpen(false); setEditItem(null); reset({ period: "T1", bulletin: 1, note_type: "devoir" }); }} className="btn-secondary">{t("Annuler")}</button>
             <button type="submit" disabled={createMut.isPending || updateMut.isPending} className="btn-primary flex items-center gap-2">
               <Save className="w-4 h-4" />
               {(createMut.isPending || updateMut.isPending) ? "Enregistrement…" : (editItem ? t("Modifier") : t("Enregistrer"))}

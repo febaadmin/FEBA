@@ -54,7 +54,7 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
             'id', 'student', 'student_name', 'subject', 'subject_name',
             'subject_coefficient', 'teacher', 'teacher_name',
             'school_year', 'school_year_name',
-            'period', 'value', 'note_type', 'note_type_display', 'note_type_label',
+            'period', 'bulletin', 'value', 'note_type', 'note_type_display', 'note_type_label',
             'note_coefficient', 'comment', 'graded_at',
             'letter', 'meaning', 'appreciation',
             'is_deleted', 'deleted_at', 'deleted_by', 'deleted_by_name',
@@ -63,8 +63,17 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
         ] + ACADEMY_FIELDS + STUDENT_AGE_FIELDS
 
     def validate(self, attrs):
-        """Programme linguistique de l'académie et parcours de la classe."""
+        """Programme linguistique de l'académie, parcours de la classe, bulletin activé."""
         attrs = super().validate(attrs)
+        if {"period", "bulletin", "school_year"} & set(attrs):
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from .models import verifier_bulletin
+            try:
+                verifier_bulletin(attrs.get("school_year") or getattr(self.instance, "school_year", None),
+                                  attrs.get("period") or getattr(self.instance, "period", None),
+                                  attrs.get("bulletin") or getattr(self.instance, "bulletin", 1))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(getattr(exc, "message_dict", {"bulletin": exc.messages}))
         if self.instance is not None and not ({"student", "subject"} & set(attrs)):
             return attrs
         from apps.classes.subject_rules import grade_subject_error
@@ -162,6 +171,7 @@ class BulkGradeLineSerializer(serializers.Serializer):
     """
     subject = serializers.IntegerField(min_value=1)
     period = serializers.ChoiceField(choices=[c[0] for c in Grade.PERIOD_CHOICES])
+    bulletin = serializers.ChoiceField(choices=[1, 2], default=1, required=False)
     value = serializers.DecimalField(
         max_digits=4, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("20"),
         error_messages={

@@ -126,7 +126,7 @@ function Evolution({ points, bareme, testid }) {
   return (
     <div className="h-52" data-testid={testid}>
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={points.map((p) => ({ periode: t(PERIODES[p.periode]), moyenne: p.moyenne }))} margin={{ top: 8, right: 12 }}>
+        <AreaChart data={points.map((p) => ({ periode: t(PERIODES[p.periode]), moyenne: p.moyenne }))} margin={{ top: 8, right: 32 }}>
           <defs><linearGradient id="degrade-evolution" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={NAVY} stopOpacity={0.25} /><stop offset="100%" stopColor={NAVY} stopOpacity={0.02} />
           </linearGradient></defs>
@@ -579,7 +579,7 @@ function Presences({ params, contexte }) {
             <CarteGraphique titre={t("Taux de présence par mois")} description={t("Part des appels où l'élève était présent, chaque mois.")} contexte={contexte} unite="%" vide={!r.par_mois.length}>
               <div className="h-52">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={r.par_mois.map((m) => ({ mois: m.mois, taux: m.taux_presence }))} margin={{ top: 8, right: 12 }}>
+                  <AreaChart data={r.par_mois.map((m) => ({ mois: m.mois, taux: m.taux_presence }))} margin={{ top: 8, right: 24 }}>
                     <defs><linearGradient id="degrade-presence" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor={VERT} stopOpacity={0.28} /><stop offset="100%" stopColor={VERT} stopOpacity={0.02} />
                     </linearGradient></defs>

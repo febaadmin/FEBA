@@ -30,6 +30,8 @@ from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+from django.utils import timezone
 from apps.accounts.permissions import IsAdminOrAbove
 from apps.core.tenancy import get_request_school, IsSameTenant
 from .models import Bulletin, BulletinOperation
@@ -41,13 +43,22 @@ logger = logging.getLogger("apps")
 class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
     serializer_class   = BulletinSerializer
     permission_classes = [IsAuthenticated, IsSameTenant]
-    filterset_fields   = ["student", "school_year", "period"]
+    filterset_fields   = ["student", "school_year", "period", "numero"]
     tenant_lookup = "student__school"
 
     def get_queryset(self):
         user = self.request.user
         school = get_request_school(self.request)
         qs   = Bulletin.objects.select_related("student__current_class", "student__school", "school_year")
+        if getattr(self, "action", None) == "list":
+            # Nombre de versions archivées : sous-requête corrélée (pas de GROUP BY, qui
+            # ferait ignorer Meta.ordering et changerait l'ordre de la liste).
+            from django.db.models import Count, IntegerField, OuterRef, Subquery
+            from django.db.models.functions import Coalesce
+            from .models import BulletinVersion
+            nb = (BulletinVersion.objects.filter(bulletin=OuterRef("pk")).order_by()
+                  .values("bulletin").annotate(n=Count("pk")).values("n"))
+            qs = qs.annotate(nb_versions_annote=Coalesce(Subquery(nb, output_field=IntegerField()), 0))
 
         # --- Isolation multi-tenant (FIX v29) -------------------------------
         if school is not None:
@@ -151,11 +162,25 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         result = _new_result(1)
         updated = apply_to_student(
             bulletin.student, bulletin.school_year, bulletin.period, action=action_name,
-            comment=text, regenerate=regenerate, user=request.user, result=result)
+            comment=text, regenerate=regenerate, user=request.user, result=result, numero=bulletin.numero)
         bulletin = Bulletin.objects.get(pk=(updated or bulletin).pk)
         data = BulletinSerializer(bulletin, context={"request": request}).data
         code = 200 if not result["failed"] and not result["skipped"] else 207
         return Response({"bulletin": data, "result": result}, status=code)
+
+    @action(detail=True, methods=["get"])
+    def versions(self, request, pk=None):
+        """GET /api/bulletins/{id}/versions/ — versions précédentes archivées (administration)."""
+        bulletin = self.get_object()
+        if not (request.user.is_superadmin() or request.user.is_admin()):
+            return Response({"error": "Réservé à l'administration."}, status=403)
+        storage = Bulletin.pdf_file.field.storage
+        return Response([{
+            "id": v.pk, "generated_at": v.generated_at, "replaced_at": v.replaced_at,
+            "generated_by": v.generated_by.get_full_name() if v.generated_by else None,
+            "replaced_by": v.replaced_by.get_full_name() if v.replaced_by else None,
+            "average": v.average, "pdf_url": storage.url(v.pdf_name) if storage.exists(v.pdf_name) else None,
+        } for v in bulletin.versions.select_related("generated_by", "replaced_by")])
 
     @action(detail=False, methods=["post"], url_path="preview")
     def preview(self, request):
@@ -173,13 +198,15 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         renvoyé tel quel), ni notification.
         """
         from django.http import HttpResponse
-        from .operations import ScopeError, clean_comment, resolve_scope
+        from .operations import ScopeError, clean_comment, lire_numero, resolve_scope
         from .pdf_generator import UNCHANGED, render_bulletin_pdf
         try:
             school = self._operation_school(request)
+            numero = lire_numero(request.data.get("numero"))
             year, student, _cls, _qs = resolve_scope(
                 school, scope=BulletinOperation.SCOPE_STUDENT, period=request.data.get("period"),
-                school_year_id=request.data.get("school_year_id"), student_id=request.data.get("student_id"))
+                school_year_id=request.data.get("school_year_id"), student_id=request.data.get("student_id"),
+                numero=numero)
             raw = request.data.get("comment")
             comment = UNCHANGED if raw is None else clean_comment(raw)
         except _ScopeHttpError as exc:
@@ -190,7 +217,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
 
         try:
             pdf, _draft = render_bulletin_pdf(student, request.data.get("period"), year,
-                                              comment=comment, preview=True)
+                                              comment=comment, preview=True, numero=numero)
         except BulletinLayoutError as exc:
             # Le bulletin ne tient pas sur une page : refus explicite, jamais
             # un PDF de deux pages présenté comme valide.
@@ -219,9 +246,10 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             produit maintenant si l'élève a des notes et que `regenerate`
             est demandé, sinon à la prochaine génération, qui le reprendra.
         """
-        from .operations import ScopeError, clean_comment, save_student_comment
+        from .operations import ScopeError, clean_comment, lire_numero, save_student_comment
         try:
             school = self._operation_school(request)
+            numero = lire_numero(request.data.get("numero"))
             text = clean_comment(request.data.get("comment", ""))
             expected = request.data.get("expected_comment")
             outcome = save_student_comment(
@@ -230,7 +258,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 period=request.data.get("period"), comment=text,
                 regenerate=str(request.data.get("regenerate", "true")).lower() not in ("false", "0"),
                 expected_comment=None if expected is None else str(expected),
-                user=request.user)
+                user=request.user, numero=numero)
         except _ScopeHttpError as exc:
             return Response({"error": str(exc)}, status=400)
         except ScopeError as exc:
@@ -262,26 +290,28 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         avant confirmation : nombre d'élèves, de bulletins existants, avec
         commentaire, absents (avec ou sans notes).
         """
-        from .operations import ScopeError, _has_grades, resolve_scope
+        from .operations import ScopeError, _has_grades, lire_numero, resolve_scope
         try:
             school = self._operation_school(request)
+            numero = lire_numero(request.data.get("numero"))
             year, student, class_obj, students = resolve_scope(
                 school, scope=request.data.get("scope"), period=request.data.get("period"),
                 school_year_id=request.data.get("school_year_id"),
-                student_id=request.data.get("student_id"), class_id=request.data.get("class_id"))
+                student_id=request.data.get("student_id"), class_id=request.data.get("class_id"), numero=numero)
         except (ScopeError, _ScopeHttpError) as exc:
             return Response({"error": str(exc)}, status=getattr(exc, "status", 400))
         period = request.data.get("period")
         students = list(students)
         existing = {b.student_id: b for b in Bulletin.objects.filter(
-            student__in=students, school_year=year, period=period)}
+            student__in=students, school_year=year, period=period, numero=numero)}
         missing = [s for s in students if s.pk not in existing]
-        missing_with_grades = sum(1 for s in missing if _has_grades(s, year, period))
+        missing_with_grades = sum(1 for s in missing if _has_grades(s, year, period, numero))
         bulletin = existing.get(student.pk) if student else None
         return Response({
             "academy": {"id": school.pk, "name": school.name},
             "school_year": {"id": year.pk, "name": year.name},
             "period": period,
+            "numero": numero,
             "scope": request.data.get("scope"),
             "student": {"id": student.pk, "name": student.get_full_name()} if student else None,
             "class": {"id": class_obj.pk, "name": class_obj.name} if class_obj else None,
@@ -293,7 +323,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             "bulletin": BulletinSerializer(bulletin, context={"request": request}).data
             if bulletin else None,
             # Un élève : a-t-il des notes sur la période (PDF possible) ?
-            "has_grades": _has_grades(student, year, period) if student else None,
+            "has_grades": _has_grades(student, year, period, numero) if student else None,
             # Classe / académie : liste pour la révision avant génération
             # (aperçu individuel de chaque élève).
             "students_list": [{
@@ -301,7 +331,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 "has_bulletin": s.pk in existing,
                 "has_pdf": bool(existing.get(s.pk) and existing[s.pk].pdf_file),
                 "comment": existing[s.pk].general_comment if s.pk in existing else "",
-                "has_grades": (s.pk in existing and bool(existing[s.pk].pdf_file)) or _has_grades(s, year, period),
+                "has_grades": (s.pk in existing and bool(existing[s.pk].pdf_file)) or _has_grades(s, year, period, numero),
             } for s in students[:1000]] if not student else None,
         })
 
@@ -327,7 +357,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         return self._launch_operation(request, request.data, school)
 
     def _launch_operation(self, request, data, school):
-        from .operations import ScopeError, clean_comment, resolve_scope
+        from .operations import ScopeError, clean_comment, lire_numero, resolve_scope
         action_name = data.get("action")
         if not isinstance(action_name, str) or action_name not in dict(BulletinOperation.ACTIONS):
             return Response({"error": "Action invalide."}, status=400)
@@ -336,10 +366,11 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             if action_name == "set_comment" and not comment:
                 raise ScopeError("Commentaire vide : pour retirer un commentaire, "
                                  "choisissez « Supprimer le commentaire ».")
+            numero = lire_numero(data.get("numero"))
             year, student, class_obj, _students = resolve_scope(
                 school, scope=data.get("scope"), period=data.get("period"),
                 school_year_id=data.get("school_year_id"),
-                student_id=data.get("student_id"), class_id=data.get("class_id"))
+                student_id=data.get("student_id"), class_id=data.get("class_id"), numero=numero)
         except ScopeError as exc:
             return Response({"error": str(exc)}, status=exc.status)
         from .operations import expire_stale_operations
@@ -350,7 +381,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                                       "en cours. Attendez sa fin avant d'en lancer une autre."},
                             status=409)
         op = BulletinOperation.objects.create(
-            school=school, school_year=year, period=data.get("period"),
+            school=school, school_year=year, period=data.get("period"), numero=numero,
             scope=data.get("scope"), student=student, class_obj=class_obj,
             action=action_name, comment=comment,
             regenerate=str(data.get("regenerate", "true")).lower() not in ("false", "0"),
@@ -394,6 +425,11 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             )
         if not isinstance(period, str) or period not in dict(Bulletin.PERIOD_CHOICES):
             return Response({"error": "Période invalide."}, status=400)
+        from .operations import ScopeError, lire_numero, verifier_numero
+        try:
+            numero = lire_numero(request.data.get("numero"))
+        except ScopeError as exc:
+            return Response({"error": str(exc)}, status=400)
 
         school = get_request_school(request)
         from apps.students.models import Student
@@ -419,11 +455,15 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 {"error": "Impossible de générer un bulletin pour un élève désactivé."},
                 status=400,
             )
+        try:
+            verifier_numero(school_year, period, numero)
+        except ScopeError as exc:
+            return Response({"error": str(exc)}, status=400)
         from apps.bulletins.pdf_generator import BulletinLayoutError
 
         try:
-            # Le bulletin existant est réutilisé : commentaire conservé.
-            bulletin = generate_bulletin(student, period, school_year, par=request.user)
+            # Le bulletin existant est réutilisé : commentaire conservé ; l'ancien PDF est archivé.
+            bulletin = generate_bulletin(student, period, school_year, par=request.user, numero=numero)
             # Le bulletin ne garde pas son auteur : le journal est la seule trace.
             logger.info("Bulletin %s généré par le compte %s", bulletin.pk, request.user.pk)
         except BulletinLayoutError as e:
@@ -445,7 +485,7 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             school = self._operation_school(request)
         except _ScopeHttpError as exc:
             return Response({"error": str(exc)}, status=400)
-        data = {k: request.data.get(k) for k in ("period", "school_year_id", "class_id")}
+        data = {k: request.data.get(k) for k in ("period", "school_year_id", "class_id", "numero")}
         data.update({"scope": scope, "action": BulletinOperation.ACTION_GENERATE})
         return self._launch_operation(request, data, school)
 
@@ -470,6 +510,93 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         if not all([request.data.get("period"), request.data.get("school_year_id")]):
             return Response({"error": "period et school_year_id requis."}, status=400)
         return self._generate_operation(request, BulletinOperation.SCOPE_ACADEMY)
+
+
+class ConfigurationBulletinsView(APIView):
+    """
+    GET /api/bulletins/configuration/?school_year=<id>  — tout compte de l'académie :
+        {"school_year": id, "trimestres": {"T1": 2, "T2": 2, "T3": 1}, "enregistree": bool,
+         "verrous": {"T1": "raison" | null, ...}}
+    PUT /api/bulletins/configuration/ {"school_year": id, "T1": 1|2, "T2": 1|2, "T3": 1|2}
+        administration de l'académie (super administrateur : académie sélectionnée).
+
+    Passer un trimestre de 2 à 1 bulletin est REFUSÉ si le bulletin 2 contient des notes
+    ou a déjà été généré : rien ne devient inaccessible.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _annee(self, request, valeur):
+        from apps.core.request_text import identifiant
+        from apps.schools.models import SchoolYear
+        school = get_request_school(request)
+        qs = SchoolYear.objects.all()
+        if school is not None:
+            qs = qs.filter(school=school)
+        elif not request.user.is_superadmin():
+            return None
+        return qs.filter(pk=identifiant(valeur) or 0).select_related("school").first()
+
+    @staticmethod
+    def _verrous(annee, config):
+        from apps.grades.models import Grade
+        verrous = {}
+        for t in ("T1", "T2", "T3"):
+            notes = Grade.objects.filter(school_year=annee, period=t, bulletin=2, is_deleted=False).count()
+            docs = Bulletin.objects.filter(school_year=annee, period=t, numero=2).count()
+            from apps.evaluations.models import Epreuve
+            epreuves = Epreuve.objects.filter(school_year=annee, periode=t, bulletin=2, produit_note=True).count()
+            raison = f"{notes} note(s) et {docs} bulletin(s) déjà rattachés au bulletin 2" if (notes or docs) else ""
+            if epreuves:
+                raison = (raison + " ; " if raison else "") + f"{epreuves} épreuve(s) en ligne notée(s) sur le bulletin 2"
+            verrous[t] = raison or None
+        return verrous
+
+    def get(self, request):
+        from .models import configuration_de
+        annee = self._annee(request, request.query_params.get("school_year"))
+        if annee is None:
+            return Response({"error": "Année scolaire introuvable dans cette académie."}, status=404)
+        valeurs, enregistree = configuration_de(annee)
+        return Response({"school_year": annee.pk, "school_year_name": annee.name, "trimestres": valeurs,
+                         "enregistree": enregistree, "verrous": self._verrous(annee, valeurs)})
+
+    def put(self, request):
+        from django.db import transaction
+        from .models import ConfigurationBulletins, configuration_de
+        user = request.user
+        if not (user.is_superadmin() or user.is_admin()):
+            return Response({"error": "Réservé à l'administration de l'académie."}, status=403)
+        annee = self._annee(request, request.data.get("school_year"))
+        if annee is None:
+            return Response({"error": "Année scolaire introuvable dans cette académie."}, status=404)
+        nouveau = {}
+        for t in ("T1", "T2", "T3"):
+            try:
+                n = int(request.data.get(t))
+            except (TypeError, ValueError):
+                return Response({t: "1 ou 2 bulletins."}, status=400)
+            if n not in (1, 2):
+                return Response({t: "1 ou 2 bulletins."}, status=400)
+            nouveau[t] = n
+        with transaction.atomic():
+            avant, _ = configuration_de(annee)
+            verrous = self._verrous(annee, avant)
+            refus = {t: f"Impossible de passer à 1 bulletin : {verrous[t]}." for t in nouveau
+                     if nouveau[t] < avant[t] and verrous[t]}
+            if refus:
+                return Response(refus, status=409)
+            config, _ = ConfigurationBulletins.objects.select_for_update().get_or_create(
+                school_year=annee, defaults={"t1": avant["T1"], "t2": avant["T2"], "t3": avant["T3"]})
+            if config.comme_dict() != nouveau:
+                config.historique = list(config.historique or []) + [{
+                    "le": timezone.now().isoformat(), "par": user.get_full_name() or user.email,
+                    "avant": config.comme_dict(), "apres": nouveau}]
+            config.t1, config.t2, config.t3 = nouveau["T1"], nouveau["T2"], nouveau["T3"]
+            config.modifie_par = user
+            config.save()
+        logger.info("Configuration des bulletins %s (%s) : %s par %s", annee.pk, annee.name, nouveau, user.pk)
+        return Response({"school_year": annee.pk, "trimestres": config.comme_dict(), "enregistree": True,
+                         "verrous": self._verrous(annee, nouveau), "historique": config.historique[-10:]})
 
 
 class _ScopeHttpError(Exception):

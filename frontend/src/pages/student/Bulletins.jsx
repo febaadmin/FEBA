@@ -4,6 +4,7 @@ import { bulletinsAPI, schoolsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
 import { Download, FileText, Award } from "lucide-react";
 import { motion } from "framer-motion";
+import { libellePeriodeBulletin } from "../../utils/bulletins";
 import { t } from "../../i18n";
 
 const PERIOD_LABELS = { T1: "Trimestre 1", T2: "Trimestre 2", T3: "Trimestre 3", annual: "Annuel" };
@@ -77,7 +78,7 @@ export default function StudentBulletins() {
                     <div className="flex items-center gap-2 mb-1">
                       <Award className="w-4 h-4 text-primary flex-shrink-0" />
                       <p className="font-bold text-slate-800">
-                        {PERIOD_LABELS[b.period] || b.period_label || b.period}
+                        {libellePeriodeBulletin(b, bulletins, t(PERIOD_LABELS[b.period] || b.period_label || b.period))}
                       </p>
                     </div>
                     <p className="text-sm text-slate-500 mb-2">{b.school_year_name}</p>

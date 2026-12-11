@@ -422,7 +422,7 @@ export default function GraphiquePaiements() {
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 mt-3">
-          <button type="button" className="text-xs font-medium text-feba-navy hover:underline" onClick={() => setPlus((x) => !x)}
+          <button type="button" className="text-xs font-medium text-feba-navy hover:underline min-h-6" onClick={() => setPlus((x) => !x)}
             aria-expanded={plus} data-testid="filtres-plus">
             {plus ? t("Moins de filtres") : t("Plus de filtres")}
           </button>
@@ -528,7 +528,7 @@ export default function GraphiquePaiements() {
           </div>
           <div className="h-64" data-testid="paiements-graphique">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={serie} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <ComposedChart data={serie} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#64748b" }} interval="preserveStartEnd" />
                 <YAxis tick={{ fontSize: 11, fill: "#64748b" }} width={48}

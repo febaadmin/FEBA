@@ -21,7 +21,7 @@ export default function AideModule({ cle, description, etapes = [], conditions }
       <div className="flex items-start gap-2">
         <CircleHelp className="w-4 h-4 mt-0.5 text-primary-700 shrink-0" aria-hidden="true" />
         <p className="flex-1">{description}</p>
-        <button type="button" onClick={basculer} aria-expanded={ouvert} className="text-xs text-primary-800 underline flex items-center gap-1 whitespace-nowrap">
+        <button type="button" onClick={basculer} aria-expanded={ouvert} className="text-xs text-primary-800 underline flex items-center gap-1 whitespace-nowrap min-h-6">
           {ouvert ? t("Masquer l'aide") : t("Comment faire ?")}
           {ouvert ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
         </button>
@@ -30,7 +30,7 @@ export default function AideModule({ cle, description, etapes = [], conditions }
         <div className="mt-3 pl-6 space-y-2">
           {etapes.length > 0 && <ol className="list-decimal pl-4 space-y-1">{etapes.map((e) => <li key={e}>{e}</li>)}</ol>}
           {conditions && <p className="text-xs text-slate-600">{conditions}</p>}
-          <Link to={`/${role}/aide`} className="text-xs text-primary-800 underline">{t("Guides et glossaire")}</Link>
+          <Link to={`/${role}/aide`} className="text-xs text-primary-800 underline inline-flex items-center min-h-6">{t("Guides et glossaire")}</Link>
         </div>
       )}
     </section>

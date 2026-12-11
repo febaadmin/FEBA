@@ -1,4 +1,6 @@
 /** Liste et création des épreuves, pour le personnel. */
+import ChoixBulletin from "../../../components/bulletins/ChoixBulletin";
+import { useConfigurationBulletins } from "../../../hooks/useConfigurationBulletins";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -29,10 +31,13 @@ export default function Epreuves() {
   const { data: cls } = useQuery({ queryKey: ["classes"], queryFn: () => classesAPI.list() });
   const liste = data?.data?.results || [];
   const creer = useMutation({
-    mutationFn: () => evaluationsAPI.creerEpreuve({ ...Object.fromEntries(Object.entries(f).filter(([k, v]) => k !== "politique" || v)), ouverture: new Date(f.ouverture).toISOString(), fermeture: new Date(f.fermeture).toISOString(), ...(f.periode ? {} : { periode: "" }) }),
+    mutationFn: () => evaluationsAPI.creerEpreuve({ ...Object.fromEntries(Object.entries(f).filter(([k, v]) => k !== "politique" || v)), ouverture: new Date(f.ouverture).toISOString(), fermeture: new Date(f.fermeture).toISOString(), ...(f.periode ? {} : { periode: "" }), bulletin: ["T1", "T2", "T3"].includes(f.periode) && configBulletins.numeros(f.periode).includes(Number(f.bulletin)) ? Number(f.bulletin) : 1 }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["eval-epreuves"] }); nav(`${base}/${r.data.id}`); },
     onError: (e) => toast.error(extractApiError(e)),
   });
+  // Bulletins du trimestre : configuration de l'année de la classe choisie.
+  const anneeClasse = (cls?.data?.results || cls?.data || []).find((c) => String(c.id) === String(f.class_obj))?.school_year;
+  const configBulletins = useConfigurationBulletins(anneeClasse);
   const champ = (cle) => ({ value: f[cle] ?? "", onChange: (e) => setF({ ...f, [cle]: e.target.value }) });
   const coche = (cle) => ({ checked: !!f[cle], onChange: (e) => setF({ ...f, [cle]: e.target.checked }) });
 
@@ -98,6 +103,9 @@ export default function Epreuves() {
           </div>
           {f.tentatives_max > 1 && <div><label className="label" htmlFor="e-pol">{t("Tentative retenue pour la note")}</label><select id="e-pol" className="input" {...champ("politique")}><option value="">{t("Par défaut : dernière pour un examen, meilleure sinon")}</option><option value="meilleure">{t("Meilleure tentative")}</option><option value="derniere">{t("Dernière tentative")}</option><option value="premiere">{t("Première tentative")}</option><option value="validee">{t("Choisie par l'enseignant")}</option></select></div>}
           {f.produit_note && <div><label className="label" htmlFor="e-per">{t("Trimestre")} *</label><select id="e-per" required className="input" {...champ("periode")}><option value="">{t("Choisir")}</option><option value="T1">T1</option><option value="T2">T2</option><option value="T3">T3</option></select></div>}
+          {f.produit_note && ["T1", "T2", "T3"].includes(f.periode) && <div><label className="label" htmlFor="e-bul">{t("Bulletin")} *</label>
+            <ChoixBulletin id="e-bul" periode={f.periode} numeros={configBulletins.numeros} value={f.bulletin || 1}
+              onChange={(v) => setF({ ...f, bulletin: v })} testid="epreuve-bulletin" className="input" /></div>}
           <div className="flex gap-3 justify-end"><button type="button" className="btn-secondary" onClick={() => setOuvert(false)}>{t("Annuler")}</button><button type="submit" className="btn-primary" disabled={creer.isPending}>{t("Créer")}</button></div>
         </form>
       </Modal>

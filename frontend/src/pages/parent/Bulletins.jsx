@@ -4,6 +4,7 @@ import { bulletinsAPI, schoolsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
 import DataTable from "../../components/ui/DataTable";
 import { Download, FileText } from "lucide-react";
+import { libellePeriodeBulletin } from "../../utils/bulletins";
 import { t } from "../../i18n";
 
 import { ageColumn } from "../../utils/age";
@@ -27,7 +28,7 @@ export default function ParentBulletins() {
     { key: "student", label: t("Élève"), accessor: "student_name" },
     ageColumn("student_age"),
     { key: "class",   label: t("Classe"), accessor: "student_class" },
-    { key: "period",  label: t("Période"), accessor: "period_label" },
+    { key: "period",  label: t("Période"), render: r => <span className="whitespace-nowrap">{libellePeriodeBulletin(r, bulletins)}</span> },
     { key: "year",    label: t("Année"), accessor: "school_year_name" },
     { key: "avg",     label: t("Moyenne"), render: r => r.average
         ? <span className="font-bold text-primary">{parseFloat(r.average).toFixed(2)}/20</span>

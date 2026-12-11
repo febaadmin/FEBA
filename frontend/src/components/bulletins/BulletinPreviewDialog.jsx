@@ -25,6 +25,8 @@ import { studentOptionLabel } from "../../utils/age";
 import ApercuPdf from "../ui/ApercuPdf";
 import { t } from "../../i18n";
 import { COMMENT_MAX } from "./BulletinCommentManager";
+import ChoixBulletin from "./ChoixBulletin";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 
 const PERIODS = [
   { value: "T1", label: "Trimestre 1" },
@@ -50,6 +52,8 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
   const [studentId, setStudentId] = useState(initial.studentId || "");
   const [yearId, setYearId] = useState(initial.yearId || "");
   const [period, setPeriod] = useState(initial.period || "T1");
+  // Bulletin du trimestre (1 ou 2 selon la configuration de l'année) ; annuel : 1.
+  const [numeroChoisi, setNumero] = useState(Number(initial.numero) || 1);
   const [draft, setDraft] = useState(null);          // null = commentaire enregistré
   const [pdfUrl, setPdfUrl] = useState(null);
   const [previewedText, setPreviewedText] = useState(null);
@@ -65,8 +69,10 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
   const years = listOf(yearsData);
   const { currentYear } = useSchoolYearScope(years);
   const effectiveYear = yearId || currentYear?.id || "";
+  const config = useConfigurationBulletins(open ? effectiveYear : null);
+  const numero = config.numeros(period).includes(numeroChoisi) ? numeroChoisi : 1;
   const studentOpts = useMemo(() => students.map((s) => ({ value: s.id, label: studentOptionLabel(s) })), [students]);
-  const target = { scope: "student", student_id: studentId, school_year_id: effectiveYear, period };
+  const target = { scope: "student", student_id: studentId, school_year_id: effectiveYear, period, numero };
   const targetKey = JSON.stringify(target);
   const ready = Boolean(open && studentId && effectiveYear && period && !isAllAcademies);
 
@@ -114,7 +120,7 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
 
   const saveMut = useMutation({
     mutationFn: (text) => bulletinsAPI.commentTarget({
-      student_id: studentId, school_year_id: effectiveYear, period,
+      student_id: studentId, school_year_id: effectiveYear, period, numero,
       comment: text, regenerate: false, expected_comment: saved,
     }).then((r) => r.data),
     onSuccess: (data) => {
@@ -139,13 +145,13 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
     mutationFn: async () => {
       if (dirty) {
         const res = await bulletinsAPI.commentTarget({
-          student_id: studentId, school_year_id: effectiveYear, period,
+          student_id: studentId, school_year_id: effectiveYear, period, numero,
           comment, regenerate: false, expected_comment: saved,
         });
         qc.setQueryData(["bulletin-comment-preview", targetKey], (p) => ({ ...(p || {}), bulletin: res.data.bulletin }));
         setDraft(null);
       }
-      const r = await bulletinsAPI.generate({ student_id: studentId, school_year_id: effectiveYear, period });
+      const r = await bulletinsAPI.generate({ student_id: studentId, school_year_id: effectiveYear, period, numero });
       return r.data;
     },
     onSuccess: (data) => {
@@ -169,8 +175,8 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
             {t("Sélectionnez d'abord une académie : les commentaires ne s'appliquent jamais à toutes les académies à la fois.")}
           </div>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="min-w-0">
             <label className="label">{t("Élève")}</label>
             <SearchableSelect options={studentOpts} value={studentId}
               onChange={(v) => { setStudentId(v); setDraft(null); setNotice(""); }}
@@ -190,6 +196,13 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
               {PERIODS.map((p) => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
             </select>
           </div>
+          {["T1", "T2", "T3"].includes(period) && (
+            <div>
+              <label className="label" htmlFor="bp-numero">{t("Bulletin")}</label>
+              <ChoixBulletin id="bp-numero" periode={period} numeros={config.numeros} value={numero}
+                onChange={(v) => { setNumero(v); setDraft(null); }} testid="preview-numero" className="input" />
+            </div>
+          )}
         </div>
 
         {ready && stateQuery.data && (
@@ -252,7 +265,7 @@ export default function BulletinPreviewDialog({ open, onClose, initial = {} }) {
         {confirming && (
           <div className="border border-amber-300 bg-amber-50 rounded-xl p-3 text-sm space-y-2" data-testid="generate-confirm">
             <p>{bulletin?.pdf_url
-              ? t("Le bulletin officiel sera régénéré avec les données et le commentaire actuels. L'ancien PDF n'est remplacé qu'en cas de réussite.")
+              ? t("Le bulletin officiel sera régénéré avec les données et le commentaire actuels. L'ancien PDF est conservé dans l'historique des versions.")
               : t("Le bulletin officiel sera créé avec les données et le commentaire actuels.")}
               {dirty && ` ${t("Le commentaire saisi sera d'abord enregistré.")}`}</p>
             <div className="flex gap-2 justify-end">

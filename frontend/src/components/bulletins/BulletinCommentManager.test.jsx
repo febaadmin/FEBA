@@ -65,7 +65,7 @@ describe("commentaire d'un élève", () => {
     await waitFor(() => expect(screen.getByTestId("pdf-link").getAttribute("href"))
       .toBe("/media/bulletins/bulletin_new.pdf"));
     expect(bulletinsAPI.commentTarget).toHaveBeenCalledWith({
-      student_id: 7, school_year_id: 1, period: "T1",
+      student_id: 7, school_year_id: 1, period: "T1", numero: 1,
       comment: "Très bon trimestre", regenerate: true, expected_comment: "Ancien",
     });
     expect(screen.getByTestId("save-confirmation")).toBeInTheDocument();

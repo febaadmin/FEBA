@@ -330,6 +330,15 @@ class TransfertTests(Base):
         self.assertEqual(t.score_valide, Decimal("5.00"))
         self.assertEqual(Grade.calculate_average(self.eleve, self.year, "T1"), Decimal("15.00"))
 
+    def test_transfert_sur_le_bulletin_de_l_epreuve(self):
+        from apps.bulletins.models import ConfigurationBulletins
+        ConfigurationBulletins.objects.update_or_create(school_year=self.year, defaults={"t1": 2, "t2": 2, "t3": 1})
+        Epreuve.objects.filter(pk=self.epreuve.pk).update(bulletin=2)
+        self.passer_et_valider()
+        self.en(self.prof)
+        self.client.post(f"/api/evaluations/epreuves/{self.epreuve.pk}/transferer/", {}, format="json")
+        self.assertEqual(TransfertNote.objects.get().grade.bulletin, 2)
+
     def test_note_sur_20_quelle_que_soit_l_echelle(self):
         Epreuve.objects.filter(pk=self.epreuve.pk).update(note_max=100)
         self.epreuve.refresh_from_db()
@@ -470,6 +479,18 @@ class EpreuveDroitsTests(Base):
         self.assertEqual(r.data["politique"], "derniere")
         self.assertEqual(self.client.post("/api/evaluations/epreuves/", self.corps(subject=self.fr.pk), format="json").status_code, 403)
         self.assertEqual(self.client.post("/api/evaluations/epreuves/", self.corps(class_obj=self.autre_cl.pk), format="json").status_code, 403)
+
+    def test_bulletin_du_trimestre_verifie(self):
+        """Bulletins par trimestre : une épreuve notée indique un bulletin activé pour son trimestre."""
+        from apps.bulletins.models import ConfigurationBulletins
+        ConfigurationBulletins.objects.update_or_create(school_year=self.year, defaults={"t1": 2, "t2": 2, "t3": 1})
+        self.en(self.admin)
+        ok = self.client.post("/api/evaluations/epreuves/", self.corps(produit_note=True, periode="T1", bulletin=2), format="json")
+        self.assertEqual(ok.status_code, 201, ok.data)
+        self.assertEqual(ok.data["bulletin"], 2)
+        refus = self.client.post("/api/evaluations/epreuves/", self.corps(produit_note=True, periode="T3", bulletin=2), format="json")
+        self.assertEqual(refus.status_code, 400)
+        self.assertIn("bulletin", refus.data)
 
     def test_dates_incoherentes(self):
         self.en(self.admin)

@@ -22,6 +22,8 @@ import { useMutation } from "@tanstack/react-query";
 import { Plus, Trash2, Copy, Save, Loader2, AlertCircle } from "lucide-react";
 import toast from "react-hot-toast";
 import { gradesAPI } from "../../api";
+import ChoixBulletin from "../bulletins/ChoixBulletin";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 import Modal from "../ui/Modal";
 import SearchableSelect from "../ui/SearchableSelect";
 import { appreciationPreview } from "../../utils/appreciation";
@@ -44,19 +46,21 @@ const PERIODS = [
   { value: "exam", label: "Examen" },
 ];
 
-const emptyRow = (period = "T1") => ({
-  subject: "", period, value: "", note_type: "devoir",
+const emptyRow = (period = "T1", bulletin = 1) => ({
+  subject: "", period, bulletin, value: "", note_type: "devoir",
   note_coefficient: 1, comment: "",
 });
 
 export default function BulkGradeModal({
   open, onClose, onSaved,
   studentOptions = [], subjectOptions = [], classOptions = [], subjectOptionsFor = null,
-  schoolYearId, periodDefault = "T1",
+  schoolYearId, periodDefault = "T1", bulletinDefault = 1,
 }) {
+  // Bulletins proposés par trimestre : configuration de l'année (serveur).
+  const { numeros } = useConfigurationBulletins(schoolYearId);
   const [classFilter, setClassFilter] = useState("");
   const [studentId, setStudentId] = useState("");
-  const [rows, setRows] = useState([emptyRow(periodDefault)]);
+  const [rows, setRows] = useState([emptyRow(periodDefault, bulletinDefault)]);
   const [rowErrors, setRowErrors] = useState({}); // { index: { field: msg } }
   const [topError, setTopError] = useState("");
   // Barème de l'académie active (aperçu seulement : le serveur fait foi).
@@ -68,7 +72,7 @@ export default function BulkGradeModal({
   }, [studentOptions, classFilter]);
 
   const reset = () => {
-    setClassFilter(""); setStudentId(""); setRows([emptyRow(periodDefault)]);
+    setClassFilter(""); setStudentId(""); setRows([emptyRow(periodDefault, bulletinDefault)]);
     setRowErrors({}); setTopError("");
   };
 
@@ -78,7 +82,8 @@ export default function BulkGradeModal({
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
     setRowErrors((e) => { const n = { ...e }; delete n[i]; return n; });
   };
-  const addRow = () => setRows((rs) => [...rs, emptyRow(rows[rows.length - 1]?.period || periodDefault)]);
+  const addRow = () => setRows((rs) => [...rs, emptyRow(rows[rows.length - 1]?.period || periodDefault,
+    rows[rows.length - 1]?.bulletin || bulletinDefault)]);
   const dupRow = (i) => setRows((rs) => [...rs.slice(0, i + 1), { ...rs[i] }, ...rs.slice(i + 1)]);
   const delRow = (i) => setRows((rs) => (rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs));
 
@@ -134,6 +139,8 @@ export default function BulkGradeModal({
       grades: rows.map((r) => ({
         subject: Number(r.subject),
         period: r.period,
+        // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
+        bulletin: numeros(r.period).includes(Number(r.bulletin)) ? Number(r.bulletin) : 1,
         value: normalizeGradeInput(r.value),
         note_type: r.note_type,
         note_coefficient: 1,  // V8 : poids unique
@@ -182,8 +189,8 @@ export default function BulkGradeModal({
         </div>
 
         {/* En-tête des lignes (desktop) */}
-        <div className="hidden lg:grid grid-cols-[1.4fr_0.9fr_0.7fr_1.1fr_1.2fr_auto] gap-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          <span>{t("Matière")}</span><span>{t("Période")}</span><span>{t("Note /20")}</span>
+        <div className="hidden lg:grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_1.1fr_1.2fr_auto] gap-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <span>{t("Matière")}</span><span>{t("Période")}</span><span>{t("Bulletin")}</span><span>{t("Note /20")}</span>
           <span>{t("Type")}</span><span>{t("Appréciation")}</span><span></span>
         </div>
 
@@ -194,7 +201,7 @@ export default function BulkGradeModal({
             const appr = appreciationPreview(r.value, appreciationScale);
             return (
               <div key={i}
-                className="lg:grid lg:grid-cols-[1.4fr_0.9fr_0.7fr_1.1fr_1.2fr_auto] lg:gap-2 lg:items-start
+                className="lg:grid lg:grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_1.1fr_1.2fr_auto] lg:gap-2 lg:items-start
                            grid grid-cols-2 gap-2 p-3 lg:p-0 rounded-xl lg:rounded-none border lg:border-0 border-slate-200 bg-slate-50 lg:bg-transparent">
                 <div className="col-span-2 lg:col-span-1">
                   <span className="lg:hidden label">{t("Matière")}</span>
@@ -208,6 +215,14 @@ export default function BulkGradeModal({
                     onChange={(e) => setRow(i, { period: e.target.value })}>
                     {PERIODS.map((p) => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
                   </select>
+                </div>
+                <div>
+                  <span className="lg:hidden label">{t("Bulletin")}</span>
+                  {["T1", "T2", "T3"].includes(r.period) ? (
+                    <ChoixBulletin periode={r.period} numeros={numeros} value={r.bulletin} testid={`ligne-bulletin-${i}`}
+                      className={inputCls(err.bulletin)} onChange={(v) => setRow(i, { bulletin: v })} />
+                  ) : <span className="text-xs text-slate-400">-</span>}
+                  {err.bulletin && <p className="text-xs text-red-600 mt-1">{err.bulletin}</p>}
                 </div>
                 <div>
                   <span className="lg:hidden label">{t("Note /20")}</span>

@@ -299,7 +299,10 @@ class DocumentsRefreshTests(Base):
         for path in (b.pdf_file.path, self.pay.receipt_file.path):
             reds = [c for c in dominant_color_of_images(path) if c[0] > 200 and c[1] < 60 and c[2] < 60]
             self.assertTrue(reds, f"logo actif absent de {path}")
-        self.assertFalse(b.pdf_file.storage.exists(old_b))
+        # Bulletins par trimestre (déc. 2026) : le bulletin officiel précédent n'est plus
+        # effacé, il est archivé dans l'historique du bulletin (BulletinVersion).
+        self.assertTrue(b.pdf_file.storage.exists(old_b))
+        self.assertTrue(b.versions.filter(pdf_name=old_b).exists())
         self.assertFalse(self.pay.receipt_file.storage.exists(old_r))
 
         out = self.run_cmd()                                                # idempotent

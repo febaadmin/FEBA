@@ -393,7 +393,7 @@ class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         par l'année de l'inscription : consulter N-1, N-2, N-3 est
         possible sans jamais mélanger les années.
         """
-        from django.db.models import Avg, Count, Sum, Q
+        from django.db.models import Count, Sum, Q
         from apps.grades.models import Grade
         from apps.attendance.models import Attendance
         from apps.payments.models import Payment
@@ -411,7 +411,7 @@ class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             base = StudentEnrollmentSerializer(enr).data
 
             grades = Grade.objects.filter(student=student, school_year=year, is_deleted=False)
-            g = grades.aggregate(count=Count('id'), average=Avg('value'))
+            g = grades.aggregate(count=Count('id'))
 
             att = Attendance.objects.filter(student=student, school_year=year).aggregate(
                 absences=Count('id', filter=Q(status='absent')),
@@ -426,7 +426,10 @@ class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
 
             base['stats'] = {
                 'grades_count':   g['count'] or 0,
-                'grades_average': round(float(g['average']), 2) if g['average'] is not None else None,
+                # Moteur central (moyenne des trimestres, chaque trimestre = moyenne de ses
+                # bulletins) : plus de moyenne brute des notes qui mélangerait B1 et B2.
+                'grades_average': (lambda m: float(m) if m is not None else None)(
+                    Grade.calculate_annual_average(student, year)) if g['count'] else None,
                 'absences':       att['absences'] or 0,
                 'lates':          att['lates'] or 0,
                 'excused':        att['excused'] or 0,

@@ -15,7 +15,7 @@ vi.mock("../../context/AcademyContext", () => ({ useAcademy: () => ({ isAllAcade
 vi.mock("../../api", () => ({
   studentsAPI: { list: () => Promise.resolve({ data: [{ id: 7, first_name: "Naomi", last_name: "Adjovi" }] }) },
   schoolsAPI: { years: () => Promise.resolve({ data: [{ id: 1, name: "2026-2027", is_current: true }] }) },
-  bulletinsAPI: { commentPreview: vi.fn(), preview: vi.fn(), commentTarget: vi.fn(), generate: vi.fn() },
+  bulletinsAPI: { commentPreview: vi.fn(), preview: vi.fn(), commentTarget: vi.fn(), generate: vi.fn(), configuration: vi.fn() },
 }));
 
 import { bulletinsAPI } from "../../api";
@@ -38,6 +38,8 @@ beforeEach(() => {
   globalThis.URL.createObjectURL = vi.fn(() => `blob:pdf-${Math.random()}`);
   globalThis.URL.revokeObjectURL = vi.fn();
   bulletinsAPI.preview.mockResolvedValue({ data: new Blob(["%PDF"], { type: "application/pdf" }) });
+  // Configuration FEBA : 2 bulletins au T1 et au T2, 1 au T3.
+  bulletinsAPI.configuration.mockResolvedValue({ data: { trimestres: { T1: 2, T2: 2, T3: 1 } } });
 });
 
 describe("aperçu avant la première génération", () => {
@@ -77,7 +79,7 @@ describe("aperçu avant la première génération", () => {
     expect(screen.getByTestId("generate-confirm")).toBeInTheDocument();
     expect(bulletinsAPI.generate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Confirmer la génération/ }));
-    await waitFor(() => expect(bulletinsAPI.generate).toHaveBeenCalledWith({ student_id: 7, school_year_id: 1, period: "T1" }));
+    await waitFor(() => expect(bulletinsAPI.generate).toHaveBeenCalledWith({ student_id: 7, school_year_id: 1, period: "T1", numero: 1 }));
     expect(await screen.findByTestId("official-pdf-link")).toHaveAttribute("href", "/media/bulletins/b_new.pdf");
   });
 
@@ -118,5 +120,30 @@ describe("bulletin existant", () => {
     expect(bulletinsAPI.commentTarget).toHaveBeenCalledWith(expect.objectContaining({
       comment: "Nouveau", expected_comment: "Ancien", regenerate: false }));
     expect(await screen.findByTestId("official-pdf-link")).toHaveAttribute("href", "/media/bulletins/new.pdf");
+  });
+});
+
+describe("bulletins par trimestre", () => {
+  beforeEach(() => serve(null));
+
+  it("propose le bulletin 2 du T1 et l'envoie à l'aperçu et à la génération", async () => {
+    bulletinsAPI.generate.mockResolvedValue({ data: { id: 9, general_comment: "", pdf_url: "/media/b2.pdf", generated_at: "2026-12-11T10:00:00Z" } });
+    open();
+    const choix = await screen.findByTestId("preview-numero");
+    await waitFor(() => expect(choix).not.toBeDisabled());
+    expect([...choix.options].map((o) => o.value)).toEqual(["1", "2"]);
+    fireEvent.change(choix, { target: { value: "2" } });
+    await waitFor(() => expect(bulletinsAPI.preview).toHaveBeenLastCalledWith(expect.objectContaining({ numero: 2 })));
+    fireEvent.click(screen.getByRole("button", { name: /Générer le bulletin définitif/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmer la génération/ }));
+    await waitFor(() => expect(bulletinsAPI.generate).toHaveBeenCalledWith({ student_id: 7, school_year_id: 1, period: "T1", numero: 2 }));
+  });
+
+  it("T3 à un seul bulletin : le choix est figé sur le bulletin 1", async () => {
+    open({ studentId: 7, yearId: 1, period: "T3" });
+    const choix = await screen.findByTestId("preview-numero");
+    expect([...choix.options].map((o) => o.value)).toEqual(["1"]);
+    expect(choix).toBeDisabled();
+    await waitFor(() => expect(bulletinsAPI.preview).toHaveBeenCalledWith(expect.objectContaining({ period: "T3", numero: 1 })));
   });
 });

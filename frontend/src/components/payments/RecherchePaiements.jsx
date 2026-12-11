@@ -74,7 +74,7 @@ function EnteteTri({ libelle, cle, tri, setTri, droite }) {
   return (
     <th className={`px-3 py-2 font-semibold text-slate-600 ${droite ? "text-right" : "text-left"}`}
       aria-sort={actif ? (desc ? "descending" : "ascending") : "none"}>
-      <button type="button" className="inline-flex items-center gap-1 hover:text-slate-900" data-testid={`tri-${cle}`}
+      <button type="button" className="inline-flex items-center gap-1 hover:text-slate-900 min-h-6" data-testid={`tri-${cle}`}
         onClick={() => setTri(actif && !desc ? `-${cle}` : cle)}>
         {libelle}<Icone className={`w-3 h-3 ${actif ? "text-feba-navy" : "text-slate-300"}`} aria-hidden="true" />
       </button>
@@ -231,7 +231,7 @@ export default function RecherchePaiements({ onOuvrir, onRecu, onSupprimer, onSu
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="text-xs font-medium text-feba-navy hover:underline" onClick={() => setPlus((x) => !x)}
+        <button type="button" className="text-xs font-medium text-feba-navy hover:underline min-h-6" onClick={() => setPlus((x) => !x)}
           aria-expanded={plus} data-testid="pf-plus">{plus ? t("Moins de filtres") : t("Plus de filtres")}</button>
         {actifs.map(([cle, v]) => (
           <span key={cle} className="inline-flex items-center gap-1 rounded-full bg-feba-navy/10 text-feba-navy text-xs px-2 py-0.5" data-testid={`pf-puce-${cle}`}>

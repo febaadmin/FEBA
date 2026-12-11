@@ -69,7 +69,7 @@ class EpreuveSerializer(serializers.ModelSerializer):
     class Meta:
         model = Epreuve
         fields = ["id", "titre", "description", "consignes", "type", "subject", "subject_name", "class_obj", "class_name",
-                  "eleves_cibles", "school_year", "periode", "ouverture", "fermeture", "duree_minutes", "tentatives_max",
+                  "eleves_cibles", "school_year", "periode", "bulletin", "ouverture", "fermeture", "duree_minutes", "tentatives_max",
                   "note_max", "seuil_reussite", "politique", "melanger_questions", "melanger_reponses", "retour_autorise",
                   "reprise_autorisee", "produit_note", "note_type", "regles_tirage", "statut", "resultats_publies", "afficher_correction",
                   "questions", "created_at"]
@@ -93,6 +93,18 @@ class EpreuveSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"eleves_cibles": "Élève hors de cette classe."})
         if classe and "school_year" not in attrs and self.instance is None:
             attrs["school_year"] = classe.school_year
+        # Bulletin du trimestre : doit exister dans la configuration de l'année.
+        periode = attrs.get("periode", getattr(self.instance, "periode", ""))
+        annee = attrs.get("school_year", getattr(self.instance, "school_year", None))
+        if periode in ("T1", "T2", "T3") and annee is not None:
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from apps.grades.models import verifier_bulletin
+            try:
+                verifier_bulletin(annee, periode, attrs.get("bulletin", getattr(self.instance, "bulletin", 1)))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"bulletin": exc.messages})
+        elif "bulletin" in attrs or self.instance is None:
+            attrs["bulletin"] = 1
         if "politique" not in attrs and self.instance is None:
             attrs["politique"] = "derniere" if attrs.get("type") == "examen" else "meilleure"
         return attrs
