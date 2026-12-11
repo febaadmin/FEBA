@@ -113,6 +113,10 @@ export default async function () {
   let coupes = 0;
   const debutChunk = Date.now();
   await s.route(/\/assets\/Messages-[\w-]+\.js$/, (r) => (coupes++ === 0 ? r.fulfill({ status: 404, body: "" }) : r.continue()));
+  // Serveur d'incidents lent (comme un exécuteur de CI chargé) : l'envoi du signalement
+  // dure 1,2 s. Le rechargement doit l'attendre, sinon l'incident est perdu (cause de
+  // l'échec intermittent de ce contrôle en CI).
+  await s.route(/\/api\/incidents\/frontend\/$/, async (r) => { await new Promise((ok) => setTimeout(ok, 1200)); await r.continue().catch(() => {}); });
   await ouvrirMenus(s);
   await s.getByRole("link", { name: /^Messages/ }).first().click();
   await s.waitForTimeout(4000);

@@ -26,9 +26,24 @@ export function rechargerUneFois(maintenant = Date.now(), recharger = () => wind
   return true;
 }
 
-/** Signalement côté serveur (best effort, jamais bloquant, sans donnée personnelle). */
-export function signalerErreurInterface(type, erreur) {
-  import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface({
-    type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname,
-  })).catch(() => {});
+/**
+ * Signalement côté serveur (best effort, sans donnée personnelle). Renvoie une promesse
+ * toujours résolue (jamais d'erreur), pour pouvoir attendre l'envoi avant un rechargement.
+ */
+export function signalerErreurInterface(type, erreur, envoyer = (d) => import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface(d))) {
+  return Promise.resolve()
+    .then(() => envoyer({ type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname }))
+    .then(() => undefined, () => undefined);
+}
+
+/**
+ * Module introuvable : signaler PUIS recharger. Avant, le rechargement partait aussitôt et
+ * interrompait souvent l'envoi (import du module d'API puis requête) : l'incident était
+ * perdu selon la vitesse de la machine. On attend l'envoi, au plus `delaiMax` ms, pour ne
+ * jamais bloquer le rechargement si le serveur ne répond pas.
+ */
+export function signalerPuisRecharger(erreur, { delaiMax = 2000, envoyer, recharger } = {}) {
+  const envoi = envoyer ? signalerErreurInterface("chunk", erreur, envoyer) : signalerErreurInterface("chunk", erreur);
+  const plafond = new Promise((r) => setTimeout(r, delaiMax));
+  return Promise.race([envoi, plafond]).then(() => (recharger ? rechargerUneFois(Date.now(), recharger) : rechargerUneFois()));
 }
