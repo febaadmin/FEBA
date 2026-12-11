@@ -2,10 +2,14 @@
 // détail (trimestre + bulletin), modification (bulletin actuel présélectionné, champ
 // « Bulletin de rattachement » distinct du type), enregistrement réel, liste et calculs
 // à jour, historique, retour B2 → B1, responsive des deux fenêtres de 320 à 1440 px.
+import { mkdirSync } from "node:fs";
 import { BASE, api, connecter, jeton, liste, ok } from "../outils.mjs";
 
 const S = "reaffectation";
 const LARGEURS = [320, 360, 375, 390, 414, 768, 1024, 1280, 1440];
+const CAPTURES = process.env.CAPTURES || "";
+if (CAPTURES) mkdirSync(`${CAPTURES}/responsive`, { recursive: true });
+const capture = async (p, nom) => { if (CAPTURES) await p.screenshot({ path: `${CAPTURES}/responsive/${nom}.png`, fullPage: false }); };
 
 async function defauts(p, selecteur) {
   // Débordement de page, élément sorti de la fenêtre ou texte coupé dans la boîte ouverte.
@@ -21,6 +25,16 @@ async function defauts(p, selecteur) {
       if (r.right > window.innerWidth + 0.5 || r.left < -0.5) pb.push(`hors écran : ${el.tagName} ${el.textContent.trim().slice(0, 30)}`);
       if (["LABEL", "SPAN", "BUTTON"].includes(el.tagName) && el.scrollWidth - el.clientWidth > 1
           && getComputedStyle(el).overflowX === "visible" && el.children.length === 0) pb.push(`texte coupé : ${el.textContent.trim().slice(0, 30)}`);
+    }
+    // Texte d'une liste déroulante coupé (« Examen / Évaluatio ») : largeur du libellé
+    // choisi, mesurée avec la police réelle, comparée à la place disponible (flèche comprise).
+    const ctx = document.createElement("canvas").getContext("2d");
+    for (const sel of boite.querySelectorAll("select")) {
+      const st = getComputedStyle(sel);
+      ctx.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+      const texte = sel.options[sel.selectedIndex]?.text || "";
+      const place = sel.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+      if (ctx.measureText(texte).width > place) pb.push(`liste coupée : « ${texte} » (${Math.round(ctx.measureText(texte).width)} > ${Math.round(place)} px)`);
     }
     return pb;
   }, selecteur);
@@ -76,13 +90,15 @@ export default async function () {
   ok(S, "modification : bulletin actuel présélectionné (B1), B2 proposé", (await champ.inputValue()) === "1"
     && JSON.stringify(await champ.locator("option").evaluateAll((o) => o.map((x) => x.value))) === '["1","2"]');
 
-  // Responsive de la fenêtre de modification.
+  // Responsive de la fenêtre de modification, avec le libellé de type le plus long.
+  await p.getByRole("dialog").locator('select[name="note_type"]').selectOption("interrogation");
   const defModif = [];
   for (const w of LARGEURS) {
     await p.setViewportSize({ width: w, height: 760 });
     await p.waitForTimeout(250);
     const d = await defauts(p, '[role="dialog"]');
     if (d.length) defModif.push(`${w}px : ${d.slice(0, 3).join(", ")}`);
+    await capture(p, `modifier_${w}`);
     const bouton = p.getByRole("dialog").getByRole("button", { name: "Modifier", exact: true });
     await bouton.scrollIntoViewIfNeeded();
     if (!(await bouton.isVisible())) defModif.push(`${w}px : bouton Modifier inaccessible`);
@@ -107,14 +123,16 @@ export default async function () {
   for (const w of LARGEURS) {
     await p.setViewportSize({ width: w, height: 760 });
     await p.waitForTimeout(250);
-    const d = await p.evaluate(() => {
-      const el = document.querySelector('[data-testid="detail-bulletin"]');
-      const r = el?.getBoundingClientRect();
-      const doc = document.documentElement;
-      return [!el ? "détail absent" : "", r && (r.right > window.innerWidth + 0.5) ? "bulletin hors écran" : "",
-        doc.scrollWidth - doc.clientWidth > 0 ? `page +${doc.scrollWidth - doc.clientWidth}px` : ""].filter(Boolean);
-    });
-    if (d.length) defDetail.push(`${w}px : ${d.join(", ")}`);
+    // Même contrôle complet que la fenêtre de modification (débordement, hors écran,
+    // texte coupé), plus chaque ligne du détail visible dans la fenêtre.
+    const d = await defauts(p, '[data-testid="panneau-detail-note"]');
+    const lignes = await p.evaluate(() => ["detail-trimestre", "detail-bulletin"].filter((t) => {
+      const r = document.querySelector(`[data-testid="${t}"]`)?.getBoundingClientRect();
+      return !r || !r.width || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || r.top < 0;
+    }));
+    if (lignes.length) d.push(`invisible : ${lignes.join(", ")}`);
+    if (d.length) defDetail.push(`${w}px : ${d.slice(0, 3).join(", ")}`);
+    await capture(p, `detail_${w}`);
   }
   ok(S, "détail : lisible sans débordement de 320 à 1440 px", defDetail.length === 0, defDetail.join(" | "));
   await p.setViewportSize({ width: 1366, height: 900 });

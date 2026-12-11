@@ -639,7 +639,7 @@ export default function AdminGrades() {
                 fixed bottom-0 left-0 right-0 z-50
                 lg:inset-0 lg:flex lg:items-center lg:justify-center lg:p-6 lg:pointer-events-none
               `}>
-                <div className="bg-white rounded-t-2xl lg:rounded-2xl border border-primary-200 shadow-2xl overflow-hidden w-full lg:max-w-md lg:pointer-events-auto">
+                <div data-testid="panneau-detail-note" className="bg-white rounded-t-2xl lg:rounded-2xl border border-primary-200 shadow-2xl overflow-hidden w-full lg:max-w-md lg:pointer-events-auto">
                   <div className="bg-primary px-4 py-3 flex items-center justify-between">
                     <span className="text-white font-semibold text-sm">{t("Détail de la note")}</span>
                     <button onClick={() => setSelectedRow(null)} className="text-blue-200 hover:text-white transition">
@@ -1054,7 +1054,9 @@ export default function AdminGrades() {
               )}
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Note et bulletin côte à côte (à partir de 640 px) ; type d'évaluation sur toute
+              la largeur : « Interrogation / Devoir de classe » n'est jamais coupé. */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t("Note (/20) *")}</label>
               {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
@@ -1063,17 +1065,17 @@ export default function AdminGrades() {
                 type="text" inputMode="decimal" autoComplete="off" placeholder="0–20"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">{t("Type d'évaluation *")}</label>
-              <select {...register("note_type")} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-                {NOTE_TYPES.map(nt => <option key={nt.value} value={nt.value}>{t(nt.label)}</option>)}
-              </select>
-            </div>
             {editItem && (
               <ChampBulletinRattachement note={editItem} value={bulletinSaisi}
                 onChange={(v) => setValue("bulletin", v)}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             )}
+          </div>
+          <div>
+            <label htmlFor="edition-type" className="block text-sm font-medium text-gray-700 mb-1">{t("Type d'évaluation *")}</label>
+            <select id="edition-type" data-testid="edition-type" {...register("note_type")} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              {NOTE_TYPES.map(nt => <option key={nt.value} value={nt.value}>{t(nt.label)}</option>)}
+            </select>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">{t("Commentaire")}</label>

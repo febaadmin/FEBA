@@ -384,7 +384,7 @@ export default function TeacherGrades() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div>
             <div>
               <label className="label">{t("Type d'évaluation *")}</label>
               <select {...register("note_type", { required: true })} className="input">
