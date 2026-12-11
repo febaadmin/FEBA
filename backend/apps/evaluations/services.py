@@ -306,7 +306,7 @@ def transferer(epreuve, student, user):
         enrollment, _ = get_or_create_enrollment(student, epreuve.school_year_id)
         grade = Grade.objects.create(
             student=student, subject=epreuve.subject, school_year=epreuve.school_year, enrollment=enrollment,
-            period=epreuve.periode, value=valeur, note_type=epreuve.note_type,
+            period=epreuve.periode, bulletin=epreuve.bulletin, value=valeur, note_type=epreuve.note_type,
             teacher=getattr(epreuve.responsable, "teacher_profile", None),
             comment=f"Épreuve en ligne : {epreuve.titre}",
         )

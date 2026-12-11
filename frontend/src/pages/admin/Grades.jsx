@@ -32,6 +32,8 @@ import { t, dateLocale } from "../../i18n";
 import AcademyBadge from "../../components/AcademyBadge";
 import { useAcademy } from "../../context/AcademyContext";
 import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
+import ChoixBulletin from "../../components/bulletins/ChoixBulletin";
 
 import { ageText, studentOptionLabel } from "../../utils/age";
 const PERIODS = [
@@ -88,6 +90,9 @@ export default function AdminGrades() {
   const [bulkSelected, setBulkSelected] = useState(new Set()); // Bulk checkbox selection
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedPeriod, setSelectedPeriod] = useState("T1");
+  // Bulletin du trimestre consulté ("" = trimestre entier) et filtre de la liste.
+  const [selectedBulletin, setSelectedBulletin] = useState("");
+  const [filterBulletin, setFilterBulletin] = useState("");
   const [filterClass, setFilterClass] = useState("");
   const [filterPeriod, setFilterPeriod] = useState("");
   const [filterYear, setFilterYear] = useState("");
@@ -95,7 +100,9 @@ export default function AdminGrades() {
   const [gradePage, setGradePage] = useState(1);
   const GRADES_PER_PAGE = 20;
 
-  const { register, handleSubmit, reset, control } = useForm();
+  const { register, handleSubmit, reset, control, setValue, watch } = useForm({ defaultValues: { bulletin: 1 } });
+  const periodeSaisie = watch("period");
+  const bulletinSaisi = Number(watch("bulletin")) || 1;
 
   // CSV export (native, no dependency)
   const exportDeletedCSV = () => {
@@ -127,6 +134,7 @@ export default function AdminGrades() {
       "Classe":        r.student_class || "",
       "Matière":       r.subject_name || "",
       "Période":       r.period || "",
+      "Bulletin":      ["T1", "T2", "T3"].includes(r.period) ? (r.bulletin || 1) : "",
       "Type":          r.note_type_display || r.note_type || "",
       "Note":          parseFloat(r.value || 0).toFixed(2),
       "Lettre":        r.letter || "",
@@ -152,6 +160,9 @@ export default function AdminGrades() {
   // P2 : en mode « Toutes les Académies », aucune année ne peut
   // représenter les deux académies — voir useSchoolYearScope.
   const { currentYear: currentYear, yearLabel } = useSchoolYearScope(years);
+  // Bulletins de chaque trimestre : configuration de l'année consultée (serveur).
+  const configBulletins = useConfigurationBulletins(filterYear || currentYear?.id);
+  const deuxBulletins = (periode) => configBulletins.numeros(periode).length > 1;
   const students   = studData?.data?.results   || studData?.data   || [];
   const subjects   = subData?.data?.results    || subData?.data    || [];
   const classes    = classData?.data?.results  || classData?.data  || [];
@@ -164,6 +175,7 @@ export default function AdminGrades() {
   const gradesParams = {
     ...(filterClass    && { student__current_class: filterClass }),
     ...(filterPeriod   && { period: filterPeriod }),
+    ...(filterPeriod && filterBulletin && { bulletin: filterBulletin }),
     ...(filterYear     && { school_year: filterYear }),
     ...(!filterYear && currentYear && { school_year: currentYear.id }),
     // Filtres additionnels
@@ -177,9 +189,10 @@ export default function AdminGrades() {
   });
 
   const { data: summaryData, isLoading: summaryLoading, isError: summaryError } = useQuery({
-    queryKey: ["grade-summary", selectedStudent, selectedPeriod, filterYear],
+    queryKey: ["grade-summary", selectedStudent, selectedPeriod, selectedBulletin, filterYear],
     queryFn: () => gradesAPI.studentSummary(selectedStudent, {
       period: selectedPeriod,
+      ...(selectedBulletin && ["T1", "T2", "T3"].includes(selectedPeriod) && { bulletin: selectedBulletin }),
       school_year: filterYear || currentYear?.id,
     }),
     enabled: !!(view === "summary" && selectedStudent),
@@ -187,10 +200,11 @@ export default function AdminGrades() {
   });
 
   const { data: bilingualData, isLoading: bilingualLoading, isError: bilingualError } = useQuery({
-    queryKey: ["grade-bilingual", selectedStudent, selectedPeriod, filterYear],
+    queryKey: ["grade-bilingual", selectedStudent, selectedPeriod, selectedBulletin, filterYear],
     queryFn: () => gradesAPI.bilingual({
       student: selectedStudent,
       period: selectedPeriod,
+      ...(selectedBulletin && ["T1", "T2", "T3"].includes(selectedPeriod) && { bulletin: selectedBulletin }),
       school_year: filterYear || currentYear?.id,
     }),
     enabled: !!(view === "bilingual" && selectedStudent),
@@ -289,6 +303,8 @@ export default function AdminGrades() {
       school_year: d.school_year || currentYear?.id,
       // V7 : note normalisée sans altération (« 10 » reste « 10 »).
       value: gradePayloadValue(d.value),
+      // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
+      bulletin: configBulletins.numeros(d.period).includes(Number(d.bulletin)) ? Number(d.bulletin) : 1,
       // V8 : poids d'évaluation toujours 1 (imposé aussi côté backend).
       note_coefficient: 1,
     };
@@ -314,7 +330,7 @@ export default function AdminGrades() {
     { key: "year", label: t("Année"), render: r => r.school_year_name || r.school_year },
     { key: "actions", label: "", render: r => (
       <div className="flex items-center gap-1">
-        <button title={t("Modifier")} onClick={() => { setEditItem(r); reset({ student: r.student_id || r.student, subject: r.subject_id || r.subject, period: r.period, value: r.value, note_type: r.note_type, comment: r.comment, school_year: r.school_year_id || r.school_year || currentYear?.id, justification: "" }); setAddOpen(true); }}
+        <button title={t("Modifier")} onClick={() => { setEditItem(r); reset({ student: r.student_id || r.student, subject: r.subject_id || r.subject, period: r.period, bulletin: r.bulletin || 1, value: r.value, note_type: r.note_type, comment: r.comment, school_year: r.school_year_id || r.school_year || currentYear?.id, justification: "" }); setAddOpen(true); }}
           className="p-1.5 rounded-lg hover:bg-blue-50 text-slate-400 hover:text-blue-600">
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M9 13l6.768-6.768a2 2 0 012.828 2.828L11.828 15.828a2 2 0 01-.707.414l-3.535.707.707-3.536A2 2 0 019 13z" /></svg>
         </button>
@@ -348,7 +364,7 @@ export default function AdminGrades() {
               className="btn-secondary flex items-center gap-2"><MessageSquare className="w-4 h-4" />{t("Commentaires des bulletins")}</button>
             <button onClick={() => setBulkOpen(true)}
               className="btn-secondary flex items-center gap-2"><Layers className="w-4 h-4" />{t("Saisie groupée")}</button>
-            <button onClick={() => { reset({ school_year: currentYear?.id || "" }); setAddOpen(true); }}
+            <button onClick={() => { reset({ school_year: currentYear?.id || "", period: "T1", bulletin: 1 }); setAddOpen(true); }}
               className="btn-primary flex items-center gap-2"><Plus className="w-4 h-4" />{t("Ajouter une note")}</button>
           </div>
         }
@@ -368,6 +384,7 @@ export default function AdminGrades() {
         classOptions={classOpts}
         schoolYearId={filterYear || currentYear?.id}
         periodDefault={filterPeriod && filterPeriod !== "all" ? filterPeriod : "T1"}
+        bulletinDefault={Number(filterBulletin) || 1}
       />
 
       {/* View tabs — FIX BUG N°9 (responsive) : la barre passait sous les
@@ -404,6 +421,10 @@ export default function AdminGrades() {
             <option value="">{t("Toutes périodes")}</option>
             {PERIODS.map(p => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
           </select>
+        )}
+        {view === "list" && deuxBulletins(filterPeriod) && (
+          <ChoixBulletin periode={filterPeriod} numeros={configBulletins.numeros} value={filterBulletin} toutes
+            onChange={setFilterBulletin} testid="filtre-bulletin" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         )}
         {view === "list" && (
           <select value={filterClass} onChange={e => setFilterClass(e.target.value)}
@@ -451,15 +472,20 @@ export default function AdminGrades() {
                 placeholder={t("Choisir un élève...")}
               />
             </div>
-            <select value={selectedPeriod} onChange={e => setSelectedPeriod(e.target.value)}
+            <select value={selectedPeriod} onChange={e => { setSelectedPeriod(e.target.value); setSelectedBulletin(""); }}
               className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
               {PERIODS.map(p => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
             </select>
+            {deuxBulletins(selectedPeriod) && (
+              <ChoixBulletin periode={selectedPeriod} numeros={configBulletins.numeros} value={selectedBulletin} toutes
+                libelleTous="Trimestre entier" onChange={setSelectedBulletin} testid="resume-bulletin"
+                className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            )}
           </>
         )}
         {/* Bouton reset filtres */}
         {(filterStudent || filterSubject || filterLanguage || filterClass || filterPeriod) && (
-          <button onClick={() => { setFilterStudent(""); setFilterSubject(""); setFilterLanguage(""); setFilterClass(""); setFilterPeriod(""); }}
+          <button onClick={() => { setFilterStudent(""); setFilterSubject(""); setFilterLanguage(""); setFilterClass(""); setFilterPeriod(""); setFilterBulletin(""); }}
             className="px-3 py-2 text-xs text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg border border-red-100">
             ✕ Reset filtres
           </button>
@@ -538,7 +564,7 @@ export default function AdminGrades() {
                       <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{ageText(r.student_age, r.student_age_status)}</td>
                       <td className="px-4 py-3 text-gray-600">{r.subject_name || r.subject}</td>
                       <td className="px-4 py-3 text-center">
-                        <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full">{r.period}</span>
+                        <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full whitespace-nowrap">{r.period}{["T1", "T2", "T3"].includes(r.period) && (deuxBulletins(r.period) || r.bulletin > 1) ? ` · B${r.bulletin || 1}` : ""}</span>
                       </td>
                       <td className="px-4 py-3 text-center text-xs text-gray-500">{t(r.note_type_display || r.note_type)}</td>
                       <td className="px-4 py-3 text-center">
@@ -634,7 +660,7 @@ export default function AdminGrades() {
                       <button
                         onClick={() => {
                           setEditItem(selectedRow);
-                          reset({ student: selectedRow.student_id || selectedRow.student, subject: selectedRow.subject_id || selectedRow.subject, period: selectedRow.period, value: selectedRow.value, note_type: selectedRow.note_type, comment: selectedRow.comment, school_year: selectedRow.school_year_id || selectedRow.school_year || currentYear?.id, justification: "" });
+                          reset({ student: selectedRow.student_id || selectedRow.student, subject: selectedRow.subject_id || selectedRow.subject, period: selectedRow.period, bulletin: selectedRow.bulletin || 1, value: selectedRow.value, note_type: selectedRow.note_type, comment: selectedRow.comment, school_year: selectedRow.school_year_id || selectedRow.school_year || currentYear?.id, justification: "" });
                           setAddOpen(true);
                         }}
                         className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-primary text-white text-sm font-medium hover:bg-primary-700 transition"
@@ -995,6 +1021,14 @@ export default function AdminGrades() {
                   {PERIODS.filter(p => p.value !== 'annual').map(p => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
                 </select>
               </div>
+              {["T1", "T2", "T3"].includes(periodeSaisie) && (
+                <div>
+                  <label htmlFor="saisie-bulletin" className="block text-sm font-medium text-gray-700 mb-1">{t("Bulletin *")}</label>
+                  <ChoixBulletin id="saisie-bulletin" periode={periodeSaisie} numeros={configBulletins.numeros}
+                    value={bulletinSaisi} onChange={(v) => setValue("bulletin", v)} testid="saisie-bulletin"
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                </div>
+              )}
             </div>
           )}
           <div className="grid grid-cols-3 gap-3">

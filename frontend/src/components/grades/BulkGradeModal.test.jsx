@@ -19,6 +19,7 @@ import { setLang } from "../../i18n";
 
 vi.mock("../../api", () => ({
   gradesAPI: { bulkCreate: vi.fn() },
+  bulletinsAPI: { configuration: vi.fn() },
 }));
 vi.mock("react-hot-toast", () => ({
   default: { success: vi.fn(), error: vi.fn() },
@@ -51,7 +52,7 @@ vi.mock("../ui/SearchableSelect", () => ({
 }));
 
 import toast from "react-hot-toast";
-import { gradesAPI } from "../../api";
+import { gradesAPI, bulletinsAPI } from "../../api";
 import BulkGradeModal from "./BulkGradeModal";
 
 const STUDENTS = [
@@ -90,6 +91,8 @@ function renderModal(props = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   setLang("fr");
+  // Configuration FEBA : 2 bulletins au T1 et au T2, 1 au T3.
+  bulletinsAPI.configuration.mockResolvedValue({ data: { trimestres: { T1: 2, T2: 2, T3: 1 } } });
 });
 
 describe("BulkGradeModal - rendu", () => {
@@ -212,5 +215,44 @@ describe("BulkGradeModal - sauvegarde atomique", () => {
 
     expect(await screen.findByText("Sélectionnez un élève.")).toBeInTheDocument();
     expect(gradesAPI.bulkCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("BulkGradeModal - bulletin du trimestre", () => {
+  it("rattache chaque ligne au bulletin choisi (B2 au T1) et le T3 reste au bulletin 1", async () => {
+    gradesAPI.bulkCreate.mockResolvedValue({ data: { created: 2, detail: "ok" } });
+    renderModal({ bulletinDefault: 1 });
+    fireEvent.change(screen.getByLabelText("Choisir un élève…"), { target: { value: "26" } });
+    fireEvent.change(screen.getAllByLabelText("Matière…")[0], { target: { value: "1" } });
+    fireEvent.change(screen.getByPlaceholderText("0–20"), { target: { value: "16" } });
+    const choix0 = screen.getByTestId("ligne-bulletin-0");
+    await waitFor(() => expect(choix0).not.toBeDisabled());
+    fireEvent.change(choix0, { target: { value: "2" } });
+
+    fireEvent.click(screen.getByText("Ajouter une matière"));
+    fireEvent.change(screen.getAllByLabelText("Matière…")[1], { target: { value: "8" } });
+    fireEvent.change(screen.getAllByPlaceholderText("0–20")[1], { target: { value: "12" } });
+    const periodes = screen.getAllByDisplayValue("Trimestre 1");
+    fireEvent.change(periodes[periodes.length - 1], { target: { value: "T3" } });
+    const choix1 = screen.getByTestId("ligne-bulletin-1");
+    expect([...choix1.options].map((o) => o.value)).toEqual(["1"]);
+    expect(choix1).toBeDisabled();
+
+    fireEvent.click(screen.getByText("Enregistrer toutes les notes"));
+    await waitFor(() => expect(gradesAPI.bulkCreate).toHaveBeenCalledTimes(1));
+    const { grades } = gradesAPI.bulkCreate.mock.calls[0][0];
+    expect(grades[0]).toMatchObject({ subject: 1, period: "T1", bulletin: 2 });
+    expect(grades[1]).toMatchObject({ subject: 8, period: "T3", bulletin: 1 });
+  });
+
+  it("affiche le refus du serveur sur la ligne (bulletin non activé)", async () => {
+    gradesAPI.bulkCreate.mockRejectedValue({ response: { status: 400, data: {
+      grades: [{ bulletin: ["Le T3 n'a qu'un bulletin pour cette année."] }] } } });
+    renderModal();
+    fireEvent.change(screen.getByLabelText("Choisir un élève…"), { target: { value: "26" } });
+    fireEvent.change(screen.getAllByLabelText("Matière…")[0], { target: { value: "1" } });
+    fireEvent.change(screen.getByPlaceholderText("0–20"), { target: { value: "16" } });
+    fireEvent.click(screen.getByText("Enregistrer toutes les notes"));
+    expect(await screen.findByText(/n'a qu'un bulletin/)).toBeInTheDocument();
   });
 });

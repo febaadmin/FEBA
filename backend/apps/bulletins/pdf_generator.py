@@ -120,12 +120,21 @@ def _fmt_scale_denom(val, scale):
     return f'{_fmt_scale(val, scale)}/{int(scale)}'
 
 
+# Numéro du bulletin en cours de rendu (1 ou 2) et nombre de bulletins du trimestre :
+# l'intitulé « BULLETIN 2 - 1ER TRIMESTRE » n'apparaît que si le trimestre en a deux.
+_BULLETIN = contextvars.ContextVar("bulletin_en_cours", default=(1, 1))
+
+
 def _period_label(period):
     labels = {
         'T1': '1ER TRIMESTRE', 'T2': '2ÈME TRIMESTRE',
         'T3': '3ÈME TRIMESTRE', 'annual': 'ANNUEL',
     }
-    return labels.get(period, period.upper())
+    libelle = labels.get(period, period.upper())
+    numero, total = _BULLETIN.get()
+    if period in ('T1', 'T2', 'T3') and (total > 1 or numero > 1):
+        return f'BULLETIN {numero} - {libelle}'
+    return libelle
 
 
 def P(text, **kw):
@@ -263,7 +272,7 @@ def _page_marks(canvas, doc):
     canvas.restoreState()
 
 
-def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, preview=False):
+def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, preview=False, numero=1):
     """
     Rendu PDF d'un bulletin, SANS AUCUNE ÉCRITURE en base ni sur disque.
 
@@ -290,20 +299,34 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
         subject_data = _build_annual_subject_data(student, school_year)
         bilingual_data = Grade.get_annual_bilingual(student, school_year)['annual']
     else:
-        average = Grade.calculate_average(student, school_year, period)
-        subject_data = Grade.get_subject_averages(student, school_year, period)
-        bilingual_data = Grade.calculate_bilingual_averages(student, school_year, period)
+        # Bulletin N du trimestre : SES notes uniquement (jamais celles de l'autre bulletin).
+        numero = numero if numero in (1, 2) else 1
+        average = Grade.calculate_average(student, school_year, period, bulletin=numero)
+        subject_data = Grade.get_subject_averages(student, school_year, period, bulletin=numero)
+        bilingual_data = Grade.calculate_bilingual_averages(student, school_year, period, bulletin=numero)
+    if period == 'annual':
+        numero = 1
 
     # Statistiques de classe : min/max FR, EN, bilingue (BUG N°2) —
     # calculées automatiquement à partir des résultats de tous les élèves.
-    class_stats = Grade.get_class_bilingual_stats(student_class, school_year, period)
+    class_stats = Grade.get_class_bilingual_stats(student_class, school_year, period,
+                                                  bulletin=numero if period != 'annual' else None)
+    # Trimestre à deux bulletins : moyenne de chaque bulletin et moyenne du trimestre
+    # (bulletins disponibles seulement), imprimées dans la synthèse.
+    from apps.bulletins.models import nombre_bulletins
+    total_bulletins = nombre_bulletins(school_year, period) if period != 'annual' else 1
+    recapitulatif = None
+    if period != 'annual' and total_bulletins > 1:
+        recapitulatif = {'bulletins': Grade.moyennes_bulletins(student, school_year, period),
+                         'trimestre': Grade.calculate_average(student, school_year, period)}
 
     # Copie DE TRAVAIL du bulletin : rien n'est enregistré avant que le PDF
     # soit construit.
     existing = Bulletin.objects.filter(
-        student=student, school_year=school_year, period=period,
+        student=student, school_year=school_year, period=period, numero=numero,
     ).first()
-    draft = existing or Bulletin(student=student, school_year=school_year, period=period)
+    draft = existing or Bulletin(student=student, school_year=school_year, period=period, numero=numero)
+    draft.recapitulatif = recapitulatif
     if comment is not UNCHANGED:
         draft.general_comment = comment
     draft.average = average
@@ -321,6 +344,7 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
     buffer = BytesIO()
     token = _PREVIEW.set(bool(preview))
     scope_token = _APPRECIATION_SCOPE.set(scope)
+    bulletin_token = _BULLETIN.set((numero, total_bulletins))
     try:
         if is_maternelle:
             _build_maternelle_pdf(buffer, student, period, school_year,
@@ -337,12 +361,13 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
     finally:
         _PREVIEW.reset(token)
         _APPRECIATION_SCOPE.reset(scope_token)
+        _BULLETIN.reset(bulletin_token)
         buffer.close()
 
     return pdf_bytes, draft
 
 
-def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=None):
+def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=None, numero=1):
     """
     Génère (ou régénère) le bulletin PDF d'un élève.
     Template maternelle si le niveau est maternelle, sinon template
@@ -356,8 +381,10 @@ def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=No
         rien n'est écrit : bulletin, commentaire et ancien PDF restent tels
         quels, et un bulletin qui n'existait pas n'est pas créé ;
       - le nouveau fichier porte un nom unique (l'URL change, le navigateur
-        ne peut pas resservir l'ancienne version) ; l'ancien fichier n'est
-        supprimé qu'après l'enregistrement réussi du nouveau.
+        ne peut pas resservir l'ancienne version) ;
+      - l'ancien PDF n'est PLUS supprimé (décembre 2026) : il est ARCHIVÉ
+        (BulletinVersion : fichier, date, auteur, moyenne). Un document déjà
+        remis aux familles n'est jamais remplacé silencieusement.
 
     `comment` : nouveau commentaire du directeur à imprimer et enregistrer ;
     par défaut le commentaire enregistré est conservé.
@@ -365,12 +392,16 @@ def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=No
     from django.db import IntegrityError, transaction
     from apps.students.services import get_or_create_enrollment
 
-    logger.info(f"Generating bulletin: {student.matricule} {period} {school_year.name}")
+    from apps.bulletins.models import BulletinVersion
 
-    pdf_bytes, draft = render_bulletin_pdf(student, period, school_year, comment=comment)
+    numero = 1 if period == 'annual' else (numero if numero in (1, 2) else 1)
+    logger.info(f"Generating bulletin: {student.matricule} {period} B{numero} {school_year.name}")
+
+    pdf_bytes, draft = render_bulletin_pdf(student, period, school_year, comment=comment, numero=numero)
 
     now = timezone.now()
-    filename = (f"bulletin_{student.matricule}_{period}_{school_year.name}_"
+    suffixe = f"B{numero}_" if period != 'annual' else ""
+    filename = (f"bulletin_{student.matricule}_{period}_{suffixe}{school_year.name}_"
                 f"{now.strftime('%Y%m%d%H%M%S%f')}.pdf")
     enrollment, _ = get_or_create_enrollment(student, school_year.id)
 
@@ -379,12 +410,18 @@ def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=No
         with transaction.atomic():
             try:
                 bulletin, _created = Bulletin.objects.select_for_update().get_or_create(
-                    student=student, school_year=school_year, period=period)
+                    student=student, school_year=school_year, period=period, numero=numero)
             except IntegrityError:
                 # Création concurrente du même bulletin : on reprend l'existant.
                 bulletin = Bulletin.objects.select_for_update().get(
-                    student=student, school_year=school_year, period=period)
+                    student=student, school_year=school_year, period=period, numero=numero)
             old_name = bulletin.pdf_file.name or None
+            if old_name:
+                # Version précédente conservée (fichier, date, auteur, moyenne).
+                BulletinVersion.objects.create(
+                    bulletin=bulletin, pdf_name=old_name, generated_at=bulletin.generated_at,
+                    generated_by=bulletin.generated_by, average=bulletin.average,
+                    general_comment=bulletin.general_comment, replaced_by=par)
             if comment is not UNCHANGED:
                 bulletin.general_comment = comment
             bulletin.average = draft.average
@@ -405,11 +442,6 @@ def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=No
             logger.warning("Nettoyage du PDF orphelin impossible : %s", exc)
         raise
 
-    if old_name and old_name != bulletin.pdf_file.name:
-        try:
-            Bulletin.pdf_file.field.storage.delete(old_name)
-        except Exception as exc:
-            logger.warning("Ancien PDF non supprimé (non bloquant) : %s", exc, exc_info=True)
     logger.info(f"Bulletin saved: {bulletin.pdf_file.name} ({len(pdf_bytes)} bytes)")
     return bulletin
 
@@ -820,6 +852,19 @@ def _add_stats_section(story, bilingual_data, class_stats, average, bulletin, pe
         ('BOTTOMPADDING', (0, 0), (-1, -1), 2 * _L()['pad']),
     ]))
     story.append(s_tbl)
+    recap = getattr(bulletin, 'recapitulatif', None)
+    if recap:
+        # Trimestre à deux bulletins : moyenne de chaque bulletin et du trimestre,
+        # calculée sur les bulletins qui ont des résultats (jamais un 0 d'office).
+        morceaux = [f"Bulletin {n} : {_fmt_scale_denom(m, scale) if m is not None else 'pas encore de notes / no marks yet'}"
+                    for n, m in sorted(recap['bulletins'].items())]
+        trimestre = recap['trimestre']
+        story.append(Spacer(1, 0.1 * cm * sp))
+        story.append(P(
+            f'<b>Trimestre / Term :</b> {" · ".join(morceaux)} · <b>Moyenne du trimestre / Term average : '
+            f'{_fmt_scale_denom(trimestre, scale) if trimestre is not None else "non calculable / not available"}</b>',
+            fontSize=max(7, 8 * _L()['font']), leading=max(8.5, 10 * _L()['font']),
+        ))
     story.append(Spacer(1, 0.3 * cm * sp))
 
 

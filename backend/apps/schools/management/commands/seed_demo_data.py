@@ -431,7 +431,7 @@ class Command(BaseCommand):
                         from apps.grades.models import get_appreciation
                         appreciation = get_appreciation(avg, academy=student.school)
                         Bulletin.objects.get_or_create(
-                            student=student, school_year=sy, period=period,
+                            student=student, school_year=sy, period=period, numero=1,
                             defaults={
                                 "enrollment": enr,
                                 "average": avg,

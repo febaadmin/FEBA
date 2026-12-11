@@ -11,6 +11,9 @@ import { t } from "../../../i18n";
 // Système graphique FEBA : séries de la palette, états (présence, retard, absence) en couleurs d'état.
 const COULEURS = { suivi: BLEU, examens: VIOLET, notes: CIEL, presents: ETAT.succes, retards: ETAT.attention, absences: ETAT.alerte, avant: ETAT.neutre };
 const AXE = { tick: { fontSize: 11, fill: "#64748b" }, tickLine: false };
+// Libellé de catégorie court sur l'axe (le nom complet reste dans l'infobulle) : un nom
+// long (« Éducation Civique ») sortait du graphique sur téléphone.
+const court = (v) => (typeof v === "string" && v.length > 9 ? `${v.slice(0, 8)}…` : v);
 const INFOBULLE = { contentStyle: { borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 12 }, cursor: { fill: "rgba(148,163,184,.12)" } };
 
 function Cadre({ titre, children, hauteur = 240 }) {
@@ -82,9 +85,9 @@ export function ParMatiere({ lignes }) {
   const data = lignes.map((l) => ({ nom: l.nom, maitrise: l.maitrise, evaluations: l.evaluations, notes: l.notes_officielles === null ? null : l.notes_officielles * 5 }));
   return (
     <Cadre titre={t("Progression par matière, en %")}>
-      <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -12 }} barGap={2}>
+      <BarChart data={data} margin={{ top: 8, right: 20, bottom: 0, left: -12 }} barGap={2}>
         <CartesianGrid stroke="#e2e8f0" vertical={false} />
-        <XAxis dataKey="nom" {...AXE} axisLine={{ stroke: "#cbd5e1" }} interval={0} />
+        <XAxis dataKey="nom" {...AXE} axisLine={{ stroke: "#cbd5e1" }} interval={0} tickFormatter={court} />
         <YAxis domain={[0, 100]} {...AXE} axisLine={false} />
         <Tooltip {...INFOBULLE} formatter={(v, n) => [`${v} %`, n]} />
         <Legend wrapperStyle={{ fontSize: 12 }} />
@@ -152,9 +155,9 @@ export function ComparaisonPeriodes({ comp }) {
   if (!data.length) return null;
   return (
     <Cadre titre={t("Comparaison des périodes, en %")} hauteur={220}>
-      <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -12 }} barGap={2}>
+      <BarChart data={data} margin={{ top: 8, right: 20, bottom: 0, left: -12 }} barGap={2}>
         <CartesianGrid stroke="#e2e8f0" vertical={false} />
-        <XAxis dataKey="nom" {...AXE} axisLine={{ stroke: "#cbd5e1" }} interval={0} />
+        <XAxis dataKey="nom" {...AXE} axisLine={{ stroke: "#cbd5e1" }} interval={0} tickFormatter={court} />
         <YAxis domain={[0, 100]} {...AXE} axisLine={false} />
         <Tooltip {...INFOBULLE} formatter={(v, n) => [`${v} %`, n]} />
         <Legend wrapperStyle={{ fontSize: 12 }} />

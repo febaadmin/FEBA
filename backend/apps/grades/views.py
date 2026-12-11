@@ -29,6 +29,14 @@ from apps.core.tenancy import get_request_school, IsSameTenant
 logger = logging.getLogger("apps")
 
 
+def _lire_bulletin(request, period):
+    """Paramètre `bulletin` (1 ou 2) : seulement pour un trimestre ; sinon None (trimestre entier)."""
+    brut = request.query_params.get("bulletin")
+    if period not in ("T1", "T2", "T3") or brut in (None, ""):
+        return None
+    return int(brut) if brut in ("1", "2") else None
+
+
 def _log_grade(grade, old_value, old_comment, action, request_user, justification=""):
     GradeHistory.objects.create(
         grade=grade,
@@ -64,7 +72,7 @@ def _peut_voir_notes(user, student):
 class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
     serializer_class   = GradeSerializer
     permission_classes = [IsAuthenticated, IsSameTenant]
-    filterset_fields   = ["student", "subject", "school_year", "period", "teacher", "note_type", "student__current_class"]
+    filterset_fields   = ["student", "subject", "school_year", "period", "bulletin", "teacher", "note_type", "student__current_class"]
     tenant_lookup = "student__school"
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -425,6 +433,7 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                     school_year=school_year,
                     enrollment=enrollment,
                     period=item["period"],
+                    bulletin=int(item.get("bulletin") or 1),
                     value=item["value"],
                     note_type=item.get("note_type", "devoir"),
                     note_coefficient=item.get("note_coefficient", 1),
@@ -581,7 +590,14 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             # Doublon strict DANS la requête (accidentel) — plusieurs
             # évaluations d'une même matière restent permises si elles
             # diffèrent (note, type, période ou coefficient).
-            signature = (line["subject"], line["period"], str(line["value"]),
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from .models import verifier_bulletin
+            try:
+                verifier_bulletin(school_year, line["period"], line.get("bulletin", 1))
+            except DjangoValidationError as exc:
+                line_errors[i]["bulletin"] = exc.message_dict.get("bulletin", exc.messages)
+                continue
+            signature = (line["subject"], line["period"], line.get("bulletin", 1), str(line["value"]),
                          line["note_type"], line["note_coefficient"])
             if signature in seen:
                 line_errors[i]["subject"] = ["Ligne en double : cette note identique est déjà saisie."]
@@ -599,7 +615,7 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             for subject, line in resolved:
                 grade = Grade.objects.create(
                     student=student, subject=subject, school_year=school_year,
-                    enrollment=enrollment, period=line["period"], value=line["value"],
+                    enrollment=enrollment, period=line["period"], bulletin=line.get("bulletin", 1), value=line["value"],
                     note_type=line["note_type"], note_coefficient=line["note_coefficient"],
                     comment=line.get("comment", ""), teacher=teacher,
                 )
@@ -669,12 +685,13 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                     "period": period, "by_subject": {},
                 })
 
-            avg = Grade.calculate_average(student, school_year, period)
+            bulletin = _lire_bulletin(request, period)
+            avg = Grade.calculate_average(student, school_year, period, bulletin=bulletin)
 
             # Détail par matière si période spécifiée
             subject_avgs = {}
             if period and period != "annual":
-                for sid, info in Grade.get_subject_averages(student, school_year, period).items():
+                for sid, info in Grade.get_subject_averages(student, school_year, period, bulletin=bulletin).items():
                     # FIX v41 : average peut être None (matière non notée, v32)
                     # → float(None) plantait en 500. On garde None tel quel.
                     subject_avgs[sid] = {
@@ -685,10 +702,16 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                         "notes_count": len(info["notes"]),
                     }
 
+            # Trimestre : moyenne de chaque bulletin (None = pas encore de note, jamais 0).
+            par_bulletin = ({str(b): (float(m) if m is not None else None)
+                             for b, m in Grade.moyennes_bulletins(student, school_year, period).items()}
+                            if period in ("T1", "T2", "T3") else {})
             return Response({
                 "average":     float(avg) if avg is not None else None,
                 "student":     student_id,
                 "period":      period,
+                "bulletin":    bulletin,
+                "bulletins":   par_bulletin,
                 "by_subject":  subject_avgs,
             })
         except Student.DoesNotExist:
@@ -769,12 +792,13 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         if not period:
             period = "T1"
 
-        avg = Grade.calculate_average(student, school_year, period)
+        bulletin = _lire_bulletin(request, period)
+        avg = Grade.calculate_average(student, school_year, period, bulletin=bulletin)
         letter, meaning, stars = get_letter_grade(avg)
 
         # Subject averages with full detail
         if period and period != "annual":
-            subject_avgs = Grade.get_subject_averages(student, school_year, period)
+            subject_avgs = Grade.get_subject_averages(student, school_year, period, bulletin=bulletin)
         else:
             from apps.bulletins.pdf_generator import _build_annual_subject_data
             subject_avgs = _build_annual_subject_data(student, school_year)
@@ -819,7 +843,7 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             total_in_class = len(class_students)
             avgs_list = []
             for s in class_students:
-                a = Grade.calculate_average(s, school_year, period)
+                a = Grade.calculate_average(s, school_year, period, bulletin=bulletin)
                 if a is not None:
                     avgs_list.append((s.id, float(a)))
             avgs_list.sort(key=lambda x: -x[1])
@@ -883,8 +907,9 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         elif not request.user.is_superadmin():
             students = students.none()
         data = []
+        bulletin = _lire_bulletin(request, period)
         for s in students:
-            avg = Grade.calculate_average(s, school_year, period)
+            avg = Grade.calculate_average(s, school_year, period, bulletin=bulletin)
             age = age_info(s.date_of_birth, s.school)
             data.append({
                 "student_id":   s.id,
@@ -969,7 +994,8 @@ def bilingual_averages_view(request):
         if not period or period == 'annual':
             data = Grade.get_annual_bilingual(student, school_year)
         else:
-            data = Grade.calculate_bilingual_averages(student, school_year, period)
+            data = Grade.calculate_bilingual_averages(student, school_year, period,
+                                                      bulletin=_lire_bulletin(request, period))
     except Exception as exc:  # pragma: no cover
         import logging
         logging.getLogger(__name__).exception("bilingual failed: %s", exc)

@@ -91,6 +91,9 @@ class Epreuve(models.Model):
                                            help_text="Vide : toute la classe.")
     school_year = models.ForeignKey("schools.SchoolYear", on_delete=models.PROTECT, related_name="+")
     periode = models.CharField(max_length=2, choices=PERIODES, blank=True)
+    # Bulletin du trimestre auquel la note produite est rattachée (1 ou 2, selon la
+    # configuration de l'année ; vérifié à l'enregistrement et au transfert).
+    bulletin = models.PositiveSmallIntegerField(default=1, choices=[(1, "Bulletin 1"), (2, "Bulletin 2")])
     responsable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     ouverture = models.DateTimeField()
     fermeture = models.DateTimeField()

@@ -94,6 +94,21 @@ def get_appreciation(value, max_value=20, *, academy=None, cycle=None,
 
 # ─── Grade Model ─────────────────────────────────────────────────────────────
 
+def verifier_bulletin(school_year, period, bulletin):
+    """Refuse une note rattachée à un bulletin inexistant pour ce trimestre de cette année."""
+    from django.core.exceptions import ValidationError
+    from apps.bulletins.models import nombre_bulletins
+    if bulletin not in (1, 2):
+        raise ValidationError({'bulletin': 'Le bulletin doit être 1 ou 2.'})
+    if period not in ('T1', 'T2', 'T3'):
+        if bulletin != 1:
+            raise ValidationError({'bulletin': "Une note d'examen appartient au bulletin 1."})
+        return
+    n = nombre_bulletins(school_year, period)
+    if bulletin > n:
+        raise ValidationError({'bulletin': f"Le {period} n'a que {n} bulletin pour cette année : le bulletin {bulletin} n'est pas activé."})
+
+
 class Grade(models.Model):
     PERIOD_CHOICES = [
         ('T1',   'Trimestre 1'),
@@ -130,6 +145,14 @@ class Grade(models.Model):
         help_text="Inscription annuelle de l'élève correspondant à cette note (cohérence élève ↔ classe ↔ année).",
     )
     period      = models.CharField(max_length=5, choices=PERIOD_CHOICES)
+    # Bulletin du trimestre auquel la note appartient (1 ou 2, selon la configuration
+    # de l'année : apps.bulletins.models.ConfigurationBulletins). Les notes antérieures à
+    # décembre 2026 sont rattachées au bulletin 1 (seul bulletin qui existait alors).
+    # Examen : toujours 1.
+    bulletin    = models.PositiveSmallIntegerField(
+        default=1, choices=[(1, 'Bulletin 1'), (2, 'Bulletin 2')],
+        help_text="Bulletin du trimestre (1 ou 2).",
+    )
     value       = models.DecimalField(
         max_digits=4, decimal_places=2,
         validators=[MinValueValidator(0), MaxValueValidator(20)],
@@ -159,6 +182,11 @@ class Grade(models.Model):
     class Meta:
         verbose_name = 'Note'
         ordering = ['-created_at']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(bulletin__in=(1, 2)), name='grade_bulletin_1_ou_2'),
+            models.CheckConstraint(condition=~models.Q(period='exam') | models.Q(bulletin=1), name='grade_examen_bulletin_1'),
+        ]
+        indexes = [models.Index(fields=['student', 'school_year', 'period', 'bulletin'], name='grade_eleve_periode_bulletin')]
 
     def __str__(self):
         return (
@@ -166,7 +194,15 @@ class Grade(models.Model):
             f'[{self.get_note_type_display()}] : {self.value}/20'
         )
 
+    def clean(self):
+        super().clean()
+        verifier_bulletin(self.school_year, self.period, self.bulletin)
+
     def save(self, *args, **kwargs):
+        # Bulletin : jamais un numéro inexistant pour ce trimestre (contrôle serveur,
+        # quel que soit le point d'entrée : API, saisie groupée, import, commande).
+        if self._state.adding or self._bulletin_modifie():
+            verifier_bulletin(self.school_year, self.period, self.bulletin)
         # V8 — le poids d'une évaluation est TOUJOURS 1, quel que soit son
         # type. Normalisation côté backend (source de vérité) : même une
         # requête API envoyant un autre coefficient est ramenée à 1.
@@ -175,6 +211,12 @@ class Grade(models.Model):
             if "update_fields" in kwargs and kwargs["update_fields"] is not None:
                 kwargs["update_fields"] = set(kwargs["update_fields"]) | {"note_coefficient"}
         return super().save(*args, **kwargs)
+
+    def _bulletin_modifie(self):
+        if not self.pk:
+            return True
+        ancien = type(self).objects.filter(pk=self.pk).values_list('period', 'bulletin').first()
+        return ancien != (self.period, self.bulletin)
 
     @property
     def letter(self):
@@ -202,7 +244,59 @@ class Grade(models.Model):
         return student.current_class
 
     @classmethod
-    def get_subject_averages(cls, student, school_year, period):
+    def numeros_bulletins(cls, student, school_year, period):
+        """
+        Bulletins à considérer pour ce trimestre : ceux de la configuration, plus tout
+        numéro qui contiendrait déjà des notes (aucune note n'est jamais ignorée).
+        """
+        if period not in ('T1', 'T2', 'T3'):
+            return [1]
+        from apps.bulletins.models import nombre_bulletins
+        n = nombre_bulletins(school_year, period)
+        utilises = set(cls.objects.filter(student=student, school_year=school_year, period=period, is_deleted=False)
+                       .values_list('bulletin', flat=True))
+        return sorted(set(range(1, n + 1)) | utilises)
+
+    @classmethod
+    def get_subject_averages(cls, student, school_year, period, bulletin=None):
+        """
+        Moyennes par matière.
+
+        - `bulletin` précisé : notes de CE bulletin uniquement (jamais celles de l'autre).
+        - trimestre sans `bulletin` : moyenne de la matière sur les bulletins qui ont des
+          notes pour elle (un bulletin sans note n'est jamais compté comme 0) ; avec un seul
+          bulletin, c'est le calcul antérieur, inchangé.
+        """
+        if bulletin is None and period in ('T1', 'T2', 'T3'):
+            numeros = cls.numeros_bulletins(student, school_year, period)
+            if len(numeros) > 1:
+                return cls._fusion_bulletins(
+                    [cls._subject_averages(student, school_year, period, b) for b in numeros])
+            bulletin = numeros[0]
+        return cls._subject_averages(student, school_year, period, bulletin)
+
+    @classmethod
+    def _fusion_bulletins(cls, cartes):
+        """Moyenne trimestrielle d'une matière = moyenne des moyennes des bulletins disponibles."""
+        result = {}
+        for carte in cartes:
+            for sid, info in carte.items():
+                courant = result.setdefault(sid, {**info, 'notes': [], 'par_bulletin': []})
+                courant['notes'] = courant['notes'] + list(info['notes'])
+                courant['par_bulletin'].append(info['average'])
+        for sid, info in result.items():
+            dispo = [a for a in info['par_bulletin'] if a is not None]
+            avg = round(sum(dispo) / Decimal(len(dispo)), 2) if dispo else None
+            if avg is not None:
+                letter, meaning, stars = get_letter_grade(avg)
+            else:
+                letter, meaning, stars = '-', 'Non noté', 0
+            info.update({'average': avg, 'letter': letter, 'meaning': meaning, 'stars': stars,
+                         'has_notes': bool(info['notes'])})
+        return result
+
+    @classmethod
+    def _subject_averages(cls, student, school_year, period, bulletin):
         """
         Returns {subject_id: {...}} for all subjects of the student's class.
         Priority: class.subjects (M2M) > level subjects > school subjects > grades fallback.
@@ -247,6 +341,8 @@ class Grade(models.Model):
             student=student, school_year=school_year,
             period=period, is_deleted=False,
         ).select_related('subject')
+        if bulletin is not None:
+            notes_qs = notes_qs.filter(bulletin=bulletin)
 
         notes_by_subject = {}
         for note in notes_qs:
@@ -327,7 +423,22 @@ class Grade(models.Model):
         return result
 
     @classmethod
-    def calculate_average(cls, student, school_year, period=None):
+    def _moyenne_ponderee(cls, subject_avgs):
+        graded = [info for info in subject_avgs.values() if info['average'] is not None]
+        if not graded:
+            return None
+        total_w = sum(info['average'] * Decimal(info['coefficient']) for info in graded)
+        total_c = sum(Decimal(info['coefficient']) for info in graded)
+        return round(total_w / total_c, 2) if total_c else None
+
+    @classmethod
+    def moyennes_bulletins(cls, student, school_year, period):
+        """{numéro: moyenne générale du bulletin, ou None s'il n'a aucune note}."""
+        return {b: cls._moyenne_ponderee(cls._subject_averages(student, school_year, period, b))
+                for b in cls.numeros_bulletins(student, school_year, period)}
+
+    @classmethod
+    def calculate_average(cls, student, school_year, period=None, bulletin=None):
         """
         Moyenne générale pondérée par coefficient matière.
         period='annual' → délégué à calculate_annual_average().
@@ -350,21 +461,17 @@ class Grade(models.Model):
         if not period or period == 'annual':
             return cls.calculate_annual_average(student, school_year)
 
-        subject_avgs = cls.get_subject_averages(student, school_year, period)
-        # FIX v32 : seules les matières effectivement notées entrent dans la
-        # moyenne générale (les matières sans note ont average=None).
-        graded = [info for info in subject_avgs.values() if info['average'] is not None]
-        if not graded:
+        if bulletin is not None or period not in ('T1', 'T2', 'T3'):
+            # Un bulletin précis (ou l'examen) : ses seules notes.
+            return cls._moyenne_ponderee(cls._subject_averages(student, school_year, period, bulletin))
+        # Trimestre : moyenne des moyennes des bulletins QUI ONT des résultats
+        # (un bulletin configuré mais sans note n'est jamais compté comme 0).
+        # Un seul bulletin : identique au calcul antérieur.
+        # FIX v32 : seules les matières effectivement notées entrent dans chaque moyenne.
+        dispo = [m for m in cls.moyennes_bulletins(student, school_year, period).values() if m is not None]
+        if not dispo:
             return None
-
-        total_w = sum(
-            info['average'] * Decimal(info['coefficient'])
-            for info in graded
-        )
-        total_c = sum(Decimal(info['coefficient']) for info in graded)
-        if not total_c:
-            return None
-        return round(total_w / total_c, 2)
+        return round(sum(dispo) / Decimal(len(dispo)), 2)
 
     @classmethod
     def calculate_annual_average(cls, student, school_year):
@@ -390,7 +497,7 @@ class Grade(models.Model):
     BILINGUAL_FORMULA = 'Bilingue = (Moyenne FR × 60%) + (Moyenne EN × 40%)'
 
     @classmethod
-    def calculate_bilingual_averages(cls, student, school_year, period):
+    def calculate_bilingual_averages(cls, student, school_year, period, bulletin=None):
         """
         Retourne {
             'fr_average': ...,
@@ -404,7 +511,11 @@ class Grade(models.Model):
         FIX v28: filtre strictement sur les matières de la classe.
         Ne génère plus de faux message d'erreur quand une catégorie est absente.
         """
-        subject_avgs = cls.get_subject_averages(student, school_year, period)
+        if bulletin is None and period in ('T1', 'T2', 'T3'):
+            numeros = cls.numeros_bulletins(student, school_year, period)
+            if len(numeros) > 1:
+                return cls._bilingue_trimestre(student, school_year, period, numeros)
+        subject_avgs = cls.get_subject_averages(student, school_year, period, bulletin=bulletin)
 
         # Filtre strict: uniquement les matières de la classe, par langue
         fr_subjects = {sid: info for sid, info in subject_avgs.items() if info['language'] == 'fr'}
@@ -445,6 +556,33 @@ class Grade(models.Model):
         }
 
     @classmethod
+    def _bilingue_trimestre(cls, student, school_year, period, numeros):
+        """
+        Trimestre à plusieurs bulletins : moyennes FR, EN et bilingue = moyenne des
+        moyennes des bulletins disponibles (même règle que la moyenne générale) ; la
+        pondération FR / EN est celle de chaque bulletin, inchangée.
+        """
+        par_bulletin = [cls.calculate_bilingual_averages(student, school_year, period, bulletin=b) for b in numeros]
+
+        def moyenne(cle):
+            dispo = [d[cle] for d in par_bulletin if d[cle] is not None]
+            return round(sum(dispo) / Decimal(len(dispo)), 2) if dispo else None
+
+        matieres = cls.get_subject_averages(student, school_year, period)
+        fr = {sid: info for sid, info in matieres.items() if info['language'] == 'fr'}
+        en = {sid: info for sid, info in matieres.items() if info['language'] == 'en'}
+        return {
+            'fr_average': moyenne('fr_average'),
+            'en_average': moyenne('en_average'),
+            'bilingual_average': moyenne('bilingual_average'),
+            'fr_subjects': list(fr.values()),
+            'en_subjects': list(en.values()),
+            'has_fr_subjects': bool(fr),
+            'has_en_subjects': bool(en),
+            'formula': cls.BILINGUAL_FORMULA,
+        }
+
+    @classmethod
     def get_annual_bilingual(cls, student, school_year):
         """Calcul bilingue annuel : moyenne des trimestres par groupe de langue."""
         result = {'T1': {}, 'T2': {}, 'T3': {}, 'annual': {}}
@@ -469,7 +607,7 @@ class Grade(models.Model):
         return result
 
     @classmethod
-    def get_class_bilingual_stats(cls, student_class, school_year, period):
+    def get_class_bilingual_stats(cls, student_class, school_year, period, bulletin=None):
         """
         Statistiques de classe pour le bulletin (BUG N°2) : moyennes
         minimales et maximales de la classe — FR, EN, bilingue et générale.
@@ -499,8 +637,8 @@ class Grade(models.Model):
                 data = cls.get_annual_bilingual(s, school_year)['annual']
                 gen = cls.calculate_annual_average(s, school_year)
             else:
-                data = cls.calculate_bilingual_averages(s, school_year, period)
-                gen = cls.calculate_average(s, school_year, period)
+                data = cls.calculate_bilingual_averages(s, school_year, period, bulletin=bulletin)
+                gen = cls.calculate_average(s, school_year, period, bulletin=bulletin)
             if data['fr_average'] is not None:
                 fr_list.append(data['fr_average'])
             if data['en_average'] is not None:

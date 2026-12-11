@@ -47,7 +47,7 @@ function Indicateur({ titre, valeur, nombre, suffixe = "", detail, raison, actio
       {!vide && detail && <p className="text-xs text-slate-500 mt-1">{detail}</p>}
       <div className="mt-auto pt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
         {methode ? <details><summary className="cursor-pointer">{t("Comment est-ce calculé ?")}</summary><p className="mt-1">{methode}</p></details> : <span />}
-        {voir && !vide && <button type="button" className="text-primary underline" onClick={voir}>{t("Voir le détail")}</button>}
+        {voir && !vide && <button type="button" className="text-primary underline min-h-6" onClick={voir}>{t("Voir le détail")}</button>}
       </div>
     </motion.div>
   );
@@ -341,19 +341,19 @@ export default function FicheSuivi() {
               methode={t("Présences et retards divisés par les séances relevées. Une séance sans relevé n'est pas comptée.")} />
             {f.participation && <Indicateur titre={t("Participation")} voir={() => setOnglet("participation")} valeur={f.participation.moyenne !== null ? `${f.participation.moyenne} / 4` : null}
               raison={t("{n} observation(s) sur 2 nécessaires.", { n: f.participation.nombre })}
-              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start" onClick={() => { setOnglet("evaluations"); ouvrir("observation"); }}>{t("Observer la participation")}</button>}
+              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start min-h-6" onClick={() => { setOnglet("evaluations"); ouvrir("observation"); }}>{t("Observer la participation")}</button>}
               detail={t("{n} observation(s)", { n: f.participation.nombre })} methode={t("Moyenne des observations saisies par l'enseignant : 1 insuffisante, 2 occasionnelle, 3 active, 4 très active.")} />}
             <Indicateur titre={t("Compétences")} voir={() => setOnglet("competences")} valeur={f.competences.has_data ? `${f.competences.lignes.filter((l) => l.acquis).length} / ${f.competences.lignes.length}` : null}
               raison={t("Aucune compétence évaluée sur cette période.")}
-              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start" onClick={() => setOnglet("competences")}>{t("Évaluer une compétence")}</button>}
+              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start min-h-6" onClick={() => setOnglet("competences")}>{t("Évaluer une compétence")}</button>}
               detail={f.competences.has_data ? t("acquises") : null} methode={t("Dernier niveau validé de chaque compétence évaluée.")} />
             <Indicateur titre={t("Évaluations du suivi")} nombre={f.evaluations.moyenne ?? undefined} suffixe=" %" voir={() => setOnglet("evaluations")} valeur={f.evaluations.has_data ? `${f.evaluations.moyenne} %` : null}
               raison={t("Aucune évaluation du suivi sur cette période. Les notes officielles sont dans l'onglet Résultats.")}
-              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start" onClick={() => { setOnglet("evaluations"); ouvrir("evaluation"); }}>{t("Ajouter une évaluation")}</button>}
+              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start min-h-6" onClick={() => { setOnglet("evaluations"); ouvrir("evaluation"); }}>{t("Ajouter une évaluation")}</button>}
               detail={f.evaluations.has_data ? t("{n} évaluation(s)", { n: f.evaluations.lignes.length }) : null} methode={t("Moyenne des résultats en pourcentage.")} />
             <Indicateur titre={t("Objectifs")} voir={() => setOnglet("objectifs")} valeur={f.objectifs.has_data ? `${f.objectifs.par_statut.atteint || 0} / ${f.objectifs.total}` : null}
               raison={t("Aucun objectif sur cette période.")}
-              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start" onClick={() => setOnglet("objectifs")}>{t("Créer un objectif")}</button>}
+              action={gere && <button type="button" className="text-xs text-primary underline text-left self-start min-h-6" onClick={() => setOnglet("objectifs")}>{t("Créer un objectif")}</button>}
               detail={f.objectifs.has_data ? t("atteints") : null} />
           </motion.div>
           {f.competences.has_data && (

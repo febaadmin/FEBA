@@ -46,7 +46,7 @@ function Fiche({ id }) {
           {r.moyennes_generales.length > 1 && (
             <div className="h-48">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={r.moyennes_generales.map((m) => ({ periode: t(PERIODES[m.periode]), moyenne: m.moyenne }))} margin={{ top: 8, right: 12 }}>
+                <AreaChart data={r.moyennes_generales.map((m) => ({ periode: t(PERIODES[m.periode]), moyenne: m.moyenne }))} margin={{ top: 8, right: 32 }}>
                   <defs><linearGradient id="degrade-moyenne" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor={OR} stopOpacity={0.28} /><stop offset="100%" stopColor={OR} stopOpacity={0.02} />
                   </linearGradient></defs>

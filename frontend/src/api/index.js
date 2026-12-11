@@ -676,6 +676,10 @@ export const incidentsAPI = {
 
 export const bulletinsAPI = {
   list: (p)          => api.get("/bulletins/", { params: { ...BIG, ...p } }),
+  // Nombre de bulletins (1 ou 2) de chaque trimestre, par année scolaire (et donc par académie).
+  configuration: (schoolYear) => api.get("/bulletins/configuration/", { params: { school_year: schoolYear } }),
+  setConfiguration: (d) => api.put("/bulletins/configuration/", d),
+  versions: (id)     => api.get(`/bulletins/${id}/versions/`),
   generate: (d)      => api.post("/bulletins/generate/", d),
   generateClass: (d) => api.post("/bulletins/generate-class/", d),
   generateAll: (d)   => api.post("/bulletins/generate-all/", d),

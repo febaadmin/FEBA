@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileText, Download, RefreshCw, Users, MessageSquare, Eye } from "lucide-react";
+import { FileText, Download, RefreshCw, Users, MessageSquare, Eye, Settings2, History } from "lucide-react";
 import { useForm } from "../../utils/useFormulaire";
 import toast from "react-hot-toast";
 import { bulletinsAPI, classesAPI, schoolsAPI } from "../../api";
@@ -21,8 +21,12 @@ import { t } from "../../i18n";
 import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import BulletinCommentManager, { OperationReport } from "../../components/bulletins/BulletinCommentManager";
 import BulletinPreviewDialog from "../../components/bulletins/BulletinPreviewDialog";
+import ConfigurationBulletinsDialog from "../../components/bulletins/ConfigurationBulletinsDialog";
+import ChoixBulletin from "../../components/bulletins/ChoixBulletin";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 
 import { ageColumn } from "../../utils/age";
+import { libellePeriodeBulletin } from "../../utils/bulletins";
 const PERIODS = [
   { value: "T1", label: "Trimestre 1" },
   { value: "T2", label: "Trimestre 2" },
@@ -35,7 +39,9 @@ export default function AdminBulletins() {
   const [genOpen, setGenOpen] = useState(false);
   const [genMode, setGenMode] = useState("student"); // "student" | "class" | "all"
   const [filterYear, setFilterYear] = useState(""); // "" = année active, "all" = toutes
-  const { register, handleSubmit, reset } = useForm();
+  const { register, handleSubmit, reset, watch, setValue } = useForm({ defaultValues: { numero: 1 } });
+  const [configOpen, setConfigOpen] = useState(false);
+  const [versionsDe, setVersionsDe] = useState(null);   // bulletin dont on consulte l'historique
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentInitial, setCommentInitial] = useState({});
   const [commentKey, setCommentKey] = useState(0);
@@ -75,6 +81,18 @@ export default function AdminBulletins() {
 
   const bulletins    = bulletinData?.data?.results || bulletinData?.data || [];
 
+  // Bulletin du trimestre à générer : selon la configuration de l'année choisie.
+  const genPeriode = watch("period") || "T1";
+  const genConfig = useConfigurationBulletins(genOpen ? (watch("school_year_id") || currentYear?.id) : null);
+  const genNumeroBrut = Number(watch("numero")) || 1;
+  const genNumero = genConfig.numeros(genPeriode).includes(genNumeroBrut) ? genNumeroBrut : 1;
+  const { data: versionsData, isLoading: versionsLoading } = useQuery({
+    queryKey: ["bulletin-versions", versionsDe?.id],
+    queryFn: () => bulletinsAPI.versions(versionsDe.id),
+    enabled: Boolean(versionsDe?.id),
+  });
+  const versions = versionsData?.data || [];
+
   const genMut = useMutation({
     mutationFn: (d) => {
       // Commentaire commun : une seule opération applique le commentaire puis
@@ -82,7 +100,7 @@ export default function AdminBulletins() {
       if (commonComment.trim()) {
         return bulletinsAPI.createOperation({
           scope: genMode === "class" ? "class" : "academy", class_id: d.class_id,
-          period: d.period, school_year_id: d.school_year_id, action: "set_comment",
+          period: d.period, numero: d.numero, school_year_id: d.school_year_id, action: "set_comment",
           comment: commonComment, regenerate: true, create_missing: true,
         });
       }
@@ -110,7 +128,7 @@ export default function AdminBulletins() {
   const reviewMut = useMutation({
     mutationFn: (d) => bulletinsAPI.commentPreview({
       scope: genMode === "class" ? "class" : "academy", class_id: d.class_id,
-      period: d.period, school_year_id: d.school_year_id,
+      period: d.period, numero: d.numero, school_year_id: d.school_year_id,
     }).then((r) => ({ ...r.data, request: d })),
     onSuccess: (data) => setReview(data),
     onError: (e) => toast.error(extractApiError(e)),
@@ -132,7 +150,7 @@ export default function AdminBulletins() {
   }, [genOpFinished, qc]);
 
   const onSubmit = (d) => {
-    const payload = { ...d };
+    const payload = { ...d, numero: ["T1", "T2", "T3"].includes(d.period) ? genNumero : 1 };
     if (!payload.school_year_id && currentYear) payload.school_year_id = currentYear.id;
     // 1re étape : révision (aucune génération) ; la génération ne part que
     // depuis le bouton de confirmation de la révision.
@@ -145,7 +163,9 @@ export default function AdminBulletins() {
     { key: "student",      label: t("Élève"),        accessor: "student_name" },
     ageColumn("student_age"),
     { key: "class",        label: t("Classe"),        accessor: "student_class" },
-    { key: "period",       label: t("Période"),       accessor: "period_label" },
+    { key: "period",       label: t("Période"),       render: r => (
+      <span className="whitespace-nowrap">{libellePeriodeBulletin(r, bulletins)}</span>
+    ) },
     { key: "year",         label: t("Année"),         accessor: "school_year_name" },
     { key: "avg",          label: t("Moyenne"),       render: r => r.average ? `${parseFloat(r.average).toFixed(2)}/20` : "-" },
     { key: "appreciation", label: t("Appréciation"),  accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
@@ -176,15 +196,17 @@ export default function AdminBulletins() {
             <button onClick={() => openComments({ yearId: activeYearId || currentYear?.id })}
               className="btn-secondary flex items-center gap-2">
               <MessageSquare className="w-4 h-4" />{t("Commentaires du directeur")}</button>
+            <button onClick={() => setConfigOpen(true)} className="btn-secondary flex items-center gap-2" data-testid="ouvrir-configuration-bulletins">
+              <Settings2 className="w-4 h-4" />{t("Configuration des bulletins")}</button>
             <button onClick={() => refetch()} className="btn-secondary flex items-center gap-2">
               <RefreshCw className="w-4 h-4" />{t("Rafraîchir")}</button>
             <button onClick={() => openPreview({ yearId: currentYear?.id })}
               className="btn-primary flex items-center gap-2">
               <FileText className="w-4 h-4" />{t("Prévisualiser / générer un bulletin")}</button>
-            <button onClick={() => { reset({ school_year_id: currentYear?.id || "" }); setGenMode("class"); setGenOpen(true); }}
+            <button onClick={() => { reset({ school_year_id: currentYear?.id || "", numero: 1 }); setGenMode("class"); setGenOpen(true); }}
               className="btn-secondary flex items-center gap-2">
               <Users className="w-4 h-4" />{t("Par classe")}</button>
-            <button onClick={() => { reset({ school_year_id: currentYear?.id || "" }); setGenMode("all"); setGenOpen(true); }}
+            <button onClick={() => { reset({ school_year_id: currentYear?.id || "", numero: 1 }); setGenMode("all"); setGenOpen(true); }}
               className="btn-secondary flex items-center gap-2 text-xs">{t("Tous les élèves")}</button>
           </div>
         } />
@@ -223,12 +245,12 @@ export default function AdminBulletins() {
           actions={row => (
             <div className="flex items-center gap-1">
               <button type="button" title={t("Aperçu du bulletin")}
-                onClick={() => openPreview({ studentId: row.student, yearId: row.school_year, period: row.period })}
+                onClick={() => openPreview({ studentId: row.student, yearId: row.school_year, period: row.period, numero: row.numero })}
                 className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium">
                 <Eye className="w-3 h-3" />{t("Aperçu")}</button>
               <button type="button" title={t("Commentaire du directeur")}
                 onClick={() => openComments({ scope: "student", studentId: row.student,
-                  yearId: row.school_year, period: row.period })}
+                  yearId: row.school_year, period: row.period, numero: row.numero })}
                 className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium">
                 <MessageSquare className="w-3 h-3" />{t("Commentaire")}</button>
               {(row.pdf_url || row.pdf_file) ? (
@@ -236,6 +258,11 @@ export default function AdminBulletins() {
                   className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-primary-50 text-primary hover:bg-primary-100 font-medium">
                   <Download className="w-3 h-3" />{t("PDF")}</a>
               ) : <span className="text-xs text-slate-400">{t("PDF absent")}</span>}
+              {row.nb_versions > 0 && (
+                <button type="button" title={t("Versions précédentes")} onClick={() => setVersionsDe(row)}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-slate-100 text-slate-700 hover:bg-slate-200 font-medium">
+                  <History className="w-3 h-3" />{row.nb_versions}</button>
+              )}
             </div>
           )} />
       </div>
@@ -275,12 +302,20 @@ export default function AdminBulletins() {
               </select>
             </div>
           </div>
+          {["T1", "T2", "T3"].includes(genPeriode) && (
+            <div>
+              <label className="label" htmlFor="gen-numero">{t("Bulletin")}</label>
+              <ChoixBulletin id="gen-numero" periode={genPeriode} numeros={genConfig.numeros} value={genNumero}
+                onChange={(v) => setValue("numero", v)} testid="generation-numero" className="input" />
+            </div>
+          )}
 
           {review && (
             <div className="space-y-3" data-testid="generation-review">
               <div className="bg-slate-50 rounded-xl p-3 text-sm">
                 <p><strong>{review.class ? `${t("Classe")} ${review.class.name}` : review.academy?.name}</strong>
-                  {" "}- {review.school_year?.name}, {t(PERIODS.find(p => p.value === review.period)?.label || "")}</p>
+                  {" "}- {review.school_year?.name}, {t(PERIODS.find(p => p.value === review.period)?.label || "")}
+                  {review.period !== "annual" && genConfig.numeros(review.period).length > 1 ? ` · ${t("Bulletin {n}", { n: review.numero || 1 })}` : ""}</p>
                 <p>{t("{n} élève(s)", { n: review.students })} · {t("Bulletins existants")} : {review.existing_bulletins}
                   {" "}· {t("Bulletins absents")} : {review.missing_with_grades + review.missing_without_grades}
                   {" "}({t("dont {n} sans aucune note", { n: review.missing_without_grades })})</p>
@@ -292,7 +327,7 @@ export default function AdminBulletins() {
                       <span className="text-xs text-slate-500"> · {st.has_pdf ? t("bulletin généré") : st.has_grades ? t("à générer") : t("aucune note : ignoré")}
                         {st.comment ? ` · « ${st.comment.slice(0, 40)}${st.comment.length > 40 ? "…" : ""} »` : ""}</span></span>
                     <button type="button" className="text-xs text-primary font-medium flex items-center gap-1"
-                      onClick={() => openPreview({ studentId: st.id, yearId: review.request.school_year_id, period: review.request.period })}>
+                      onClick={() => openPreview({ studentId: st.id, yearId: review.request.school_year_id, period: review.request.period, numero: review.request.numero })}>
                       <Eye className="w-3 h-3" />{t("Aperçu")}</button>
                   </div>
                 ))}
@@ -328,6 +363,36 @@ export default function AdminBulletins() {
       {/* Rendu APRÈS la fenêtre de génération : l'aperçu ouvert depuis la
           révision d'une classe doit passer au-dessus (même z-index, l'ordre du
           DOM décide) — sinon il s'ouvrait derrière, inutilisable. */}
+      <ConfigurationBulletinsDialog key={`c${configOpen}`} open={configOpen} onClose={() => setConfigOpen(false)}
+        initialYearId={activeYearId || currentYear?.id || ""} />
+      <Modal open={Boolean(versionsDe)} onClose={() => setVersionsDe(null)} size="md"
+        title={t("Versions précédentes du bulletin")}>
+        <div className="space-y-3" data-testid="bulletin-versions">
+          {versionsDe && (
+            <p className="text-sm text-slate-600 break-words">{versionsDe.student_name} · {versionsDe.libelle || versionsDe.period_label} · {versionsDe.school_year_name}</p>
+          )}
+          <p className="text-xs text-slate-500">{t("Chaque régénération conserve le document précédent : rien n'est remplacé sans trace.")}</p>
+          {versionsLoading ? <p className="text-sm text-slate-500">{t("Chargement…")}</p> : (
+            <ul className="divide-y border rounded-xl">
+              {versions.map(v => (
+                <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                  <span className="min-w-0 break-words">
+                    {t("Générée le")} {v.generated_at ? new Date(v.generated_at).toLocaleString() : "-"}
+                    {v.generated_by ? ` · ${v.generated_by}` : ""}
+                    {v.average != null ? ` · ${parseFloat(v.average).toFixed(2)}/20` : ""}
+                    <span className="block text-xs text-slate-500">{t("Remplacée le")} {new Date(v.replaced_at).toLocaleString()}{v.replaced_by ? ` · ${v.replaced_by}` : ""}</span>
+                  </span>
+                  {v.pdf_url ? (
+                    <a href={v.pdf_url} target="_blank" rel="noreferrer" className="text-xs text-primary font-medium flex items-center gap-1">
+                      <Download className="w-3 h-3" />{t("PDF")}</a>
+                  ) : <span className="text-xs text-slate-400">{t("PDF absent")}</span>}
+                </li>
+              ))}
+              {versions.length === 0 && <li className="px-3 py-2 text-sm text-slate-500">{t("Aucune version précédente.")}</li>}
+            </ul>
+          )}
+        </div>
+      </Modal>
       <BulletinPreviewDialog key={`p${previewKey}`} open={previewOpen} onClose={() => setPreviewOpen(false)} initial={previewInitial} />
     </div>
   );

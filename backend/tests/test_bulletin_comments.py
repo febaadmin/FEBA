@@ -228,7 +228,10 @@ class IndividualCommentTests(BulletinCommentBase):
                              "period": "T1", "school_year_id": self.a.year.pk}, format="json")
         self.assertEqual(r.status_code, 201)
         self.assertIn("Nouveau texte.", flat(pdf_text(b)[0]))
-        self.assertFalse(storage.exists(old_name))                 # ancien fichier remplacé
+        # L'ancien PDF n'est plus effacé : il est archivé dans l'historique du bulletin.
+        self.assertNotEqual(b.pdf_file.name, old_name)
+        self.assertTrue(storage.exists(old_name))
+        self.assertTrue(b.versions.filter(pdf_name=old_name).exists())
 
     def test_echec_sur_bulletin_absent_ne_cree_rien(self):
         s = self.a.students[1]
@@ -584,9 +587,16 @@ class CommentTargetTests(BulletinCommentBase):
                 self.assertFalse(r.data["bulletin"]["pdf_outdated"])
         self.assertEqual(len(urls), 15)                       # un fichier (une URL) par version
         self.assertEqual(Bulletin.objects.filter(student=s).count(), 1)
-        # Les anciens fichiers ont été retirés : seul le dernier subsiste.
+        # Bulletins par trimestre (déc. 2026) : un document délivré n'est plus jamais
+        # effacé par une régénération. Chaque version remplacée reste sur le stockage et
+        # figure dans l'historique (BulletinVersion) ; la version courante est la dernière.
         b = Bulletin.objects.get(student=s, period="T1")
-        self.assertEqual([n for n in urls if b.pdf_file.storage.exists(n)], [b.pdf_file.name])
+        self.assertEqual([n for n in urls if not b.pdf_file.storage.exists(n)], [])
+        archives = list(b.versions.values_list("pdf_name", flat=True))
+        self.assertEqual(len(archives), 15)              # génération initiale + 14 remplacées
+        self.assertTrue(urls <= set(archives) | {b.pdf_file.name})
+        self.assertTrue(all(b.pdf_file.storage.exists(n) for n in archives))
+        self.assertNotIn(b.pdf_file.name, archives)
 
     def test_regenerations_successives_conservent_le_commentaire(self):
         s = self.a.students[0]

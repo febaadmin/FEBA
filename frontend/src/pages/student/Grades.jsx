@@ -15,6 +15,7 @@ import PageHeader from "../../components/ui/PageHeader";
 import DataTable from "../../components/ui/DataTable";
 import { RadarChart, PolarGrid, PolarAngleAxis, Radar, ResponsiveContainer, Tooltip } from "recharts";
 import { BLEU, useAnimation } from "../../theme/graphiques";
+import DetailBulletins from "../../components/grades/DetailBulletins";
 import { t } from "../../i18n";
 
 const NOTE_TYPE_BADGE = {
@@ -72,9 +73,9 @@ export default function StudentGrades() {
   });
 
   const avgByPeriod = [
-    { period: "T1", avg: avgT1?.data?.average ?? null },
-    { period: "T2", avg: avgT2?.data?.average ?? null },
-    { period: "T3", avg: avgT3?.data?.average ?? null },
+    { period: "T1", avg: avgT1?.data?.average ?? null, bulletins: avgT1?.data?.bulletins },
+    { period: "T2", avg: avgT2?.data?.average ?? null, bulletins: avgT2?.data?.bulletins },
+    { period: "T3", avg: avgT3?.data?.average ?? null, bulletins: avgT3?.data?.bulletins },
     { period: "Année", avg: avgAnnual?.data?.average ?? null },
   ];
 
@@ -85,8 +86,11 @@ export default function StudentGrades() {
     enabled:  !!currentYear?.id,
   });
   const bySubject = radarData_?.data?.by_subject || {};
+  // Libellé d'axe court (le nom complet reste dans l'infobulle) : un nom long sortait
+  // du graphique sur téléphone (« athematics », « Social Studi »).
   const radarData = Object.values(bySubject).map(s => ({
-    subject: s.name.slice(0, 12),
+    subject: s.name.length > 9 ? `${s.name.slice(0, 8)}…` : s.name,
+    nom:     s.name,
     note:    parseFloat(s.average) || 0,
   }));
 
@@ -97,10 +101,14 @@ export default function StudentGrades() {
     return "text-danger font-medium";
   };
 
+  // Le numéro du bulletin n'est affiché que pour un trimestre qui en a deux.
+  const bulletinsDouble = (p) => Object.keys(avgByPeriod.find((x) => x.period === p)?.bulletins || {}).length > 1;
+
   const cols = [
     { key: "subject", label: t("Matière"),      accessor: "subject_name" },
     { key: "coeff",   label: t("Coeff"),         accessor: "subject_coefficient" },
-    { key: "period",  label: t("Période"),       accessor: "period" },
+    { key: "period",  label: t("Période"),       render: r => (["T1", "T2", "T3"].includes(r.period) && r.bulletin > 1) || bulletinsDouble(r.period)
+        ? <span className="whitespace-nowrap">{r.period} · B{r.bulletin || 1}</span> : r.period },
     {
       key: "note_type", label: t("Type"),
       render: r => (
@@ -119,12 +127,13 @@ export default function StudentGrades() {
 
       {/* Moyennes trimestrielles + annuelle (calculées côté serveur) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {avgByPeriod.map(({ period: p, avg }) => (
+        {avgByPeriod.map(({ period: p, avg, bulletins: parBulletin }) => (
           <div key={p} className="card text-center">
             <p className="text-xs font-medium text-slate-500 mb-1">{p}</p>
             <p className={`text-2xl font-bold ${avg !== null ? (parseFloat(avg) >= 10 ? "text-success" : "text-danger") : "text-slate-300"}`}>
               {avg !== null ? `${parseFloat(avg).toFixed(2)}/20` : "-"}
             </p>
+            <DetailBulletins bulletins={parBulletin} className="mt-1" />
           </div>
         ))}
       </div>
@@ -145,11 +154,12 @@ export default function StudentGrades() {
         <div className="card">
           <h3 className="font-semibold text-slate-800 mb-4">{t("Profil de performance")}</h3>
           <ResponsiveContainer width="100%" height={260}>
-            <RadarChart data={radarData}>
+            <RadarChart data={radarData} outerRadius="52%">
               <PolarGrid stroke="#e2e8f0" />
               <PolarAngleAxis dataKey="subject" tick={{ fontSize: 10 }} />
               <Radar name="Moy. Matière" dataKey="note" stroke={BLEU} fill={BLEU} fillOpacity={0.2} strokeWidth={2} {...anim} />
-              <Tooltip formatter={v => [`${parseFloat(v).toFixed(2)}/20`, "Moy. Matière"]} />
+              <Tooltip formatter={v => [`${parseFloat(v).toFixed(2)}/20`, "Moy. Matière"]}
+                labelFormatter={(l, items) => items?.[0]?.payload?.nom || l} />
             </RadarChart>
           </ResponsiveContainer>
         </div>

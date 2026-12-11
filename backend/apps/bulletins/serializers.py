@@ -22,6 +22,12 @@ class BulletinSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeM
         source="comment_updated_by.get_full_name", read_only=True, default=None)
     generated_by_name = serializers.CharField(
         source="generated_by.get_full_name", read_only=True, default=None)
+    libelle = serializers.CharField(read_only=True)
+    nb_versions = serializers.SerializerMethodField()
+
+    def get_nb_versions(self, obj):
+        annote = getattr(obj, "nb_versions_annote", None)
+        return annote if annote is not None else obj.versions.count()
 
     class Meta:
         model = Bulletin

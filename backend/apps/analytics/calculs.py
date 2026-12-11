@@ -65,6 +65,35 @@ def notes(ctx, avec_periode=True):
     return qs
 
 
+def agreger(qs, *cles):
+    """Moyenne des notes (`moy`, sur 20) et nombre de notes (`n`) par groupe `cles`.
+
+    Bulletins par trimestre (déc. 2026) : les notes de deux bulletins d'un même
+    trimestre ne sont JAMAIS mélangées. Chaque bulletin est moyenné séparément, puis
+    le trimestre prend la moyenne des bulletins qui ont des notes (comme le moteur
+    `Grade.calculate_average`). Les périodes sont ensuite combinées comme avant
+    (pondération par le nombre de notes) : avec un seul bulletin par trimestre, le
+    résultat est identique à l'ancien `values(...).annotate(moy=Avg("value"))`.
+    """
+    avec_periode = "period" in cles
+    groupes = list(cles) + ([] if avec_periode else ["period"])
+    brut = qs.values(*groupes, "bulletin").annotate(moy=Avg("value"), n=Count("id"))
+    periodes = {}
+    for ligne in brut:
+        k = tuple(ligne[c] for c in groupes)
+        g = periodes.setdefault(k, {"moys": [], "n": 0})
+        g["moys"].append(Decimal(ligne["moy"]))
+        g["n"] += ligne["n"]
+    sortie = {}
+    for k, g in periodes.items():
+        moy_p = sum(g["moys"]) / len(g["moys"])
+        cle = k if avec_periode else k[:-1]
+        o = sortie.setdefault(cle, {"somme": Decimal(0), "n": 0, "ligne": dict(zip(cles, cle))})
+        o["somme"] += moy_p * g["n"]
+        o["n"] += g["n"]
+    return [{**o["ligne"], "moy": o["somme"] / o["n"], "n": o["n"]} for o in sortie.values() if o["n"]]
+
+
 class Bareme:
     """Barème d'affichage de la sélection : 10 ou 20, ou 20 « mixte »."""
 
@@ -145,7 +174,7 @@ def resultats(ctx, params):
     seuil, min_eval = _seuil(params), _min_evaluations(params)
     seuil20 = seuil / 100 * VINGT
     qs = notes(ctx)
-    lignes = list(qs.values("student_id", "subject_id", "classe_ref", "niveau_ref").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(qs, "student_id", "subject_id", "classe_ref", "niveau_ref")
     matieres = _matieres({l["subject_id"] for l in lignes})
     eleves = moyennes_eleves(lignes, matieres)
     bareme = Bareme({e["niveau"] for e in eleves.values()} | ({ctx.niveau.pk} if ctx.niveau else set()))
@@ -188,8 +217,7 @@ def resultats(ctx, params):
 
     # Progression : même sélection, toutes périodes.
     progression = []
-    toutes = list(notes(ctx, avec_periode=False).values("student_id", "subject_id", "classe_ref", "niveau_ref", "period")
-                  .annotate(moy=Avg("value"), n=Count("id")))
+    toutes = agreger(notes(ctx, avec_periode=False), "student_id", "subject_id", "classe_ref", "niveau_ref", "period")
     for code in ("T1", "T2", "T3", "exam"):
         par_p = moyennes_eleves([l for l in toutes if l["period"] == code], matieres | _matieres({l["subject_id"] for l in toutes}))
         if par_p:
@@ -226,7 +254,7 @@ def resultats(ctx, params):
 def matieres(ctx, params):
     seuil = _seuil(params)
     seuil20 = seuil / 100 * VINGT
-    lignes = list(notes(ctx).values("student_id", "subject_id", "niveau_ref").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(notes(ctx), "student_id", "subject_id", "niveau_ref")
     infos = _matieres({l["subject_id"] for l in lignes})
     bareme = Bareme({l["niveau_ref"] for l in lignes})
     par = defaultdict(list)
@@ -257,8 +285,7 @@ def enseignants(ctx, params):
     qs = notes(ctx)
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)       # un enseignant ne voit que ses propres lignes
-    lignes = list(qs.values("teacher_id", "classe_ref", "subject_id", "student_id", "niveau_ref")
-                  .annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(qs, "teacher_id", "classe_ref", "subject_id", "student_id", "niveau_ref")
     bareme = Bareme({l["niveau_ref"] for l in lignes})
     profs = {t.pk: t.user.get_full_name() for t in Teacher.objects.filter(pk__in={l["teacher_id"] for l in lignes}).select_related("user")}
     classes = {c.pk: c.name for c in Class.objects.filter(pk__in={l["classe_ref"] for l in lignes})}
@@ -390,7 +417,7 @@ def presences(ctx, du=None, au=None):
 def eleve(ctx, eleve_obj):
     from apps.grades.grading import get_grading_scale
     qs = notes(ctx, avec_periode=False).filter(student=eleve_obj)
-    lignes = list(qs.values("subject_id", "period").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(qs, "subject_id", "period")
     infos = _matieres({l["subject_id"] for l in lignes})
     niveau = getattr(eleve_obj.current_class, "level", None)
     bareme = Bareme({getattr(niveau, "pk", None)})
@@ -453,11 +480,11 @@ def matieres_detail(ctx, params):
     base = matieres(ctx, params)
     bareme = Bareme(set())
     bareme.valeur, bareme.mixte = Decimal(base["bareme"]), base["bareme_mixte"]
-    lignes = list(notes(ctx).values("student_id", "subject_id").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(notes(ctx), "student_id", "subject_id")
     par = defaultdict(list)
     for l in lignes:
         par[l["subject_id"]].append(l["moy"])
-    toutes = list(notes(ctx, avec_periode=False).values("student_id", "subject_id", "period").annotate(moy=Avg("value"), n=Count("id")))
+    toutes = agreger(notes(ctx, avec_periode=False), "student_id", "subject_id", "period")
     evol = _evolution(toutes, "subject_id", bareme, seuil20)
     for m in base["matieres"]:
         m["repartition"] = _repartition(par.get(m["id"], []), bareme)
@@ -480,12 +507,11 @@ def classes_detail(ctx, params):
     from apps.students.models import StudentEnrollment
     seuil = _seuil(params)
     seuil20 = seuil / 100 * VINGT
-    lignes = list(notes(ctx).values("student_id", "subject_id", "classe_ref", "niveau_ref").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(notes(ctx), "student_id", "subject_id", "classe_ref", "niveau_ref")
     matieres_infos = _matieres({l["subject_id"] for l in lignes})
     eleves = moyennes_eleves(lignes, matieres_infos)
     bareme = Bareme({e["niveau"] for e in eleves.values()})
-    toutes = list(notes(ctx, avec_periode=False).values("student_id", "subject_id", "classe_ref", "niveau_ref", "period")
-                  .annotate(moy=Avg("value"), n=Count("id")))
+    toutes = agreger(notes(ctx, avec_periode=False), "student_id", "subject_id", "classe_ref", "niveau_ref", "period")
     infos_toutes = matieres_infos | _matieres({l["subject_id"] for l in toutes})
     evol = defaultdict(list)
     for p in PERIODES_ORDRE:
@@ -531,10 +557,9 @@ def enseignants_profils(ctx, params):
     qs = notes(ctx)
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)
-    lignes = list(qs.values("teacher_id", "student_id", "subject_id", "classe_ref", "niveau_ref").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(qs, "teacher_id", "student_id", "subject_id", "classe_ref", "niveau_ref")
     bareme = Bareme({l["niveau_ref"] for l in lignes})
-    toutes = list((notes(ctx, avec_periode=False) if ctx.est_personnel else notes(ctx, avec_periode=False).filter(teacher__user=ctx.user))
-                  .values("teacher_id", "student_id", "subject_id", "period").annotate(moy=Avg("value"), n=Count("id")))
+    toutes = agreger((notes(ctx, avec_periode=False) if ctx.est_personnel else notes(ctx, avec_periode=False).filter(teacher__user=ctx.user)), "teacher_id", "student_id", "subject_id", "period")
     evol = _evolution(toutes, "teacher_id", bareme, seuil20)
     ids = {l["teacher_id"] for l in lignes}
     profs = {t.pk: t for t in Teacher.objects.filter(pk__in=ids).select_related("user")}
@@ -606,7 +631,7 @@ def vue_ensemble(ctx, params):
         limites.append({"texte": "{n} élève(s) actif(s) sans inscription pour cette année ne sont pas comptés dans les effectifs.",
                         "params": {"n": eff["actifs_sans_inscription"]}})
     noms = {x["id"]: x["nom"] for x in m["matieres"]}
-    lignes = list(notes(ctx).values("student_id", "subject_id", "classe_ref", "niveau_ref").annotate(moy=Avg("value"), n=Count("id")))
+    lignes = agreger(notes(ctx), "student_id", "subject_id", "classe_ref", "niveau_ref")
     eleves = moyennes_eleves(lignes, _matieres({l["subject_id"] for l in lignes}))
     a_accompagner = sum(1 for e in eleves.values() if e["moyenne"] < seuil20)
     return {

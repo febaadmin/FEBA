@@ -25,6 +25,8 @@ import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import { extractApiError } from "../../utils/errors";
 import { studentOptionLabel } from "../../utils/age";
 import { t } from "../../i18n";
+import ChoixBulletin from "./ChoixBulletin";
+import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 
 export const COMMENT_MAX = 1200;
 
@@ -100,6 +102,7 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
   const [classId, setClassId] = useState(initial.classId || "");
   const [yearId, setYearId] = useState(initial.yearId || "");
   const [period, setPeriod] = useState(initial.period || "T1");
+  const [numeroChoisi, setNumero] = useState(Number(initial.numero) || 1);
   const [action, setAction] = useState("set_comment");
   const [regenerate, setRegenerate] = useState(true);
   const [createMissing, setCreateMissing] = useState(false);
@@ -112,10 +115,13 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
   const years = listOf(yearsData);
   const { currentYear } = useSchoolYearScope(years);
   const effectiveYear = yearId || currentYear?.id || "";
+  // Bulletin du trimestre : 1 ou 2 selon la configuration de l'année ; annuel : 1.
+  const config = useConfigurationBulletins(open ? effectiveYear : null);
+  const numero = config.numeros(period).includes(numeroChoisi) ? numeroChoisi : 1;
   const studentOpts = useMemo(() => students.map((s) => ({ value: s.id, label: studentOptionLabel(s) })), [students]);
 
   const target = {
-    scope, period, school_year_id: effectiveYear,
+    scope, period, numero, school_year_id: effectiveYear,
     ...(scope === "student" ? { student_id: studentId } : {}),
     ...(scope === "class" ? { class_id: classId } : {}),
   };
@@ -160,7 +166,7 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
   const saved = savedState.key === targetKey ? savedState.text : "";
   const saveMut = useMutation({
     mutationFn: (text) => bulletinsAPI.commentTarget({
-      student_id: studentId, school_year_id: effectiveYear, period,
+      student_id: studentId, school_year_id: effectiveYear, period, numero,
       comment: text, regenerate, expected_comment: bulletin?.general_comment ?? "",
     }),
     onSuccess: (res) => {
@@ -229,7 +235,7 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
           <p className="text-xs text-slate-500">{t("Académie")} : <strong>{activeAcademy.name}</strong></p>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="label">{t("Portée")}</label>
             <select className="input" value={scope} onChange={(e) => setScope(e.target.value)} aria-label={t("Portée")}>
@@ -248,6 +254,13 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
               {PERIODS.map((p) => <option key={p.value} value={p.value}>{t(p.label)}</option>)}
             </select>
           </div>
+          {["T1", "T2", "T3"].includes(period) && config.numeros(period).length > 1 && (
+            <div>
+              <label className="label" htmlFor="bcm-numero">{t("Bulletin")}</label>
+              <ChoixBulletin id="bcm-numero" periode={period} numeros={config.numeros} value={numero}
+                onChange={setNumero} testid="commentaire-numero" className="input" />
+            </div>
+          )}
         </div>
 
         {scope === "student" && (
@@ -297,7 +310,8 @@ export default function BulletinCommentManager({ open, onClose, initial = {} }) 
         {/* Portée groupée : chiffres du serveur */}
         {scope !== "student" && preview && (
           <div className="text-sm bg-slate-50 rounded-xl p-3 space-y-1" data-testid="scope-preview">
-            <p><strong>{scopeLabel}</strong> : {preview.school_year?.name}, {t(PERIODS.find((p) => p.value === period)?.label || "")}</p>
+            <p><strong>{scopeLabel}</strong> : {preview.school_year?.name}, {t(PERIODS.find((p) => p.value === period)?.label || "")}
+              {config.numeros(period).length > 1 ? ` · ${t("Bulletin {n}", { n: numero })}` : ""}</p>
             <p>{t("{n} élève(s)", { n: preview.students })} · {t("Bulletins existants")} : {preview.existing_bulletins}
               {" "}· {t("Avec commentaire")} : {preview.with_comment}</p>
             <p>{t("Bulletins absents")} : {preview.missing_with_grades + preview.missing_without_grades}

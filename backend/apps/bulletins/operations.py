@@ -84,7 +84,32 @@ def _get_in_school(model, pk, label, **lookup):
         raise ScopeError(f"{label} introuvable dans cette académie.", status=404)
 
 
-def resolve_scope(school, *, scope, period, school_year_id, student_id=None, class_id=None):
+def lire_numero(valeur):
+    """Numéro de bulletin reçu du client : 1 par défaut ; 1 ou 2 seulement."""
+    if valeur in (None, ""):
+        return 1
+    try:
+        n = int(valeur)
+    except (TypeError, ValueError):
+        raise ScopeError("Numéro de bulletin invalide (1 ou 2).")
+    if n not in (1, 2):
+        raise ScopeError("Numéro de bulletin invalide (1 ou 2).")
+    return n
+
+
+def verifier_numero(year, period, numero):
+    """Le bulletin demandé doit exister pour ce trimestre de cette année (configuration)."""
+    from .models import nombre_bulletins
+    if period == "annual":
+        if numero != 1:
+            raise ScopeError("Le bulletin annuel est unique (numéro 1).")
+        return
+    n = nombre_bulletins(year, period)
+    if numero > n:
+        raise ScopeError(f"Le {period} n'a que {n} bulletin pour cette année : le bulletin {numero} n'est pas activé.")
+
+
+def resolve_scope(school, *, scope, period, school_year_id, student_id=None, class_id=None, numero=1):
     """
     Valide les identifiants reçus et retourne (school_year, student, class_obj,
     queryset des élèves ciblés). Tout est vérifié contre `school`.
@@ -99,6 +124,7 @@ def resolve_scope(school, *, scope, period, school_year_id, student_id=None, cla
     if not isinstance(scope, str) or scope not in dict(BulletinOperation.SCOPES):
         raise ScopeError("Portée invalide (student, class ou academy).")
     year = _get_in_school(SchoolYear, school_year_id, "Année scolaire", school=school)
+    verifier_numero(year, period, numero)
 
     student = class_obj = None
     if scope == BulletinOperation.SCOPE_STUDENT:
@@ -125,10 +151,12 @@ def resolve_scope(school, *, scope, period, school_year_id, student_id=None, cla
         "last_name", "first_name", "pk")
 
 
-def _has_grades(student, year, period):
+def _has_grades(student, year, period, numero=None):
     qs = Grade.objects.filter(student=student, school_year=year, is_deleted=False)
     if period != "annual":
         qs = qs.filter(period=period)
+        if numero is not None:
+            qs = qs.filter(bulletin=numero)          # notes de CE bulletin uniquement
     return qs.exists()
 
 
@@ -154,7 +182,7 @@ def _row(student):
 
 
 def apply_to_student(student, year, period, *, action, comment="", regenerate=True,
-                     create_missing=False, user=None, result=None):
+                     create_missing=False, user=None, result=None, numero=1):
     """Applique l'opération à UN élève et met `result` à jour. Retourne le bulletin."""
     from .pdf_generator import UNCHANGED, generate_bulletin
 
@@ -166,7 +194,7 @@ def apply_to_student(student, year, period, *, action, comment="", regenerate=Tr
         res["skipped_items"].append({**row, "reason": "élève désactivé"})
         return None
 
-    bulletin = Bulletin.objects.filter(student=student, school_year=year, period=period).first()
+    bulletin = Bulletin.objects.filter(student=student, school_year=year, period=period, numero=numero).first()
 
     if bulletin is None:
         if action == BulletinOperation.ACTION_CLEAR:
@@ -178,13 +206,13 @@ def apply_to_student(student, year, period, *, action, comment="", regenerate=Tr
             res["skipped_items"].append(
                 {**row, "reason": "bulletin pas encore généré (création non demandée)"})
             return None
-        if not _has_grades(student, year, period):
+        if not _has_grades(student, year, period, numero):
             res["skipped"] += 1
             res["skipped_items"].append({**row, "reason": "aucune note sur la période"})
             return None
         try:
             new_comment = comment if action == BulletinOperation.ACTION_SET else UNCHANGED
-            bulletin = generate_bulletin(student, period, year, comment=new_comment, par=user)
+            bulletin = generate_bulletin(student, period, year, comment=new_comment, par=user, numero=numero)
         except Exception as exc:
             logger.error("Bulletin non créé %s/%s : %s", student.matricule, period, exc, exc_info=True)
             res["failed"] += 1
@@ -226,7 +254,7 @@ def apply_to_student(student, year, period, *, action, comment="", regenerate=Tr
     res["processed"] += 1
     must_generate = action == BulletinOperation.ACTION_GENERATE or (
         regenerate and (outcome not in ("commentaire inchangé",) or bulletin.pdf_outdated))
-    if must_generate and not bulletin.pdf_file and not _has_grades(student, year, period):
+    if must_generate and not bulletin.pdf_file and not _has_grades(student, year, period, numero):
         # Brouillon (commentaire saisi avant génération) d'un élève encore
         # sans note : on ne fabrique pas de bulletin vide. Le commentaire est
         # enregistré ; le PDF viendra avec la première génération.
@@ -237,7 +265,7 @@ def apply_to_student(student, year, period, *, action, comment="", regenerate=Tr
         outcome += ", PDF non généré (aucune note)"
     if must_generate:
         try:
-            bulletin = generate_bulletin(student, period, year, par=user)
+            bulletin = generate_bulletin(student, period, year, par=user, numero=numero)
             res["pdf_generated"] += 1
             outcome += ", PDF régénéré" if action != BulletinOperation.ACTION_GENERATE else ""
         except Exception as exc:
@@ -253,7 +281,7 @@ def apply_to_student(student, year, period, *, action, comment="", regenerate=Tr
 
 
 def save_student_comment(school, *, student_id, school_year_id, period, comment,
-                         regenerate=True, expected_comment=None, user=None):
+                         regenerate=True, expected_comment=None, user=None, numero=1):
     """
     Commentaire d'UN élève (année, période), bulletin généré ou non.
 
@@ -266,16 +294,16 @@ def save_student_comment(school, *, student_id, school_year_id, period, comment,
     from django.db import IntegrityError
     year, student, _cls, _qs = resolve_scope(
         school, scope=BulletinOperation.SCOPE_STUDENT, period=period,
-        school_year_id=school_year_id, student_id=student_id)
+        school_year_id=school_year_id, student_id=student_id, numero=numero)
     result = _new_result(1)
     with transaction.atomic():
         try:
             bulletin, created = Bulletin.objects.select_for_update().get_or_create(
-                student=student, school_year=year, period=period)
+                student=student, school_year=year, period=period, numero=numero)
         except IntegrityError:
             created = False
             bulletin = Bulletin.objects.select_for_update().get(
-                student=student, school_year=year, period=period)
+                student=student, school_year=year, period=period, numero=numero)
         current = bulletin.general_comment or ""
         if expected_comment is not None and expected_comment.replace("\r\n", "\n").strip() != current:
             raise ScopeError("Le commentaire a été modifié par quelqu'un d'autre entre-temps. "
@@ -294,7 +322,7 @@ def save_student_comment(school, *, student_id, school_year_id, period, comment,
     outcome = ("commentaire enregistré" if comment else "commentaire supprimé") if changed else "commentaire inchangé"
     bulletin.refresh_from_db()
     if regenerate and (changed or bulletin.pdf_outdated):
-        if not bulletin.pdf_file and not _has_grades(student, year, period):
+        if not bulletin.pdf_file and not _has_grades(student, year, period, numero):
             result["skipped"] += 1
             result["skipped_items"].append({**_row(student), "reason": "PDF non généré : aucune note "
                                             "sur la période (commentaire enregistré)"})
@@ -302,7 +330,7 @@ def save_student_comment(school, *, student_id, school_year_id, period, comment,
         else:
             from .pdf_generator import generate_bulletin
             try:
-                bulletin = generate_bulletin(student, period, year, par=user)
+                bulletin = generate_bulletin(student, period, year, par=user, numero=numero)
                 result["pdf_generated"] += 1
                 outcome += ", PDF régénéré"
             except Exception as exc:
@@ -345,13 +373,13 @@ def run_operation(op):
     try:
         year, _student, _cls, students = resolve_scope(
             op.school, scope=op.scope, period=op.period, school_year_id=op.school_year_id,
-            student_id=op.student_id, class_id=op.class_obj_id)
+            student_id=op.student_id, class_id=op.class_obj_id, numero=op.numero)
         students = list(students)
         result = _new_result(len(students))
         for student in students:
             apply_to_student(student, year, op.period, action=op.action, comment=op.comment,
                              regenerate=op.regenerate, create_missing=op.create_missing,
-                             user=op.created_by, result=result)
+                             user=op.created_by, result=result, numero=op.numero)
             # Progression visible pendant le traitement.
             BulletinOperation.objects.filter(pk=op.pk).update(result=result)
         status = "partial" if result["failed"] else "done"

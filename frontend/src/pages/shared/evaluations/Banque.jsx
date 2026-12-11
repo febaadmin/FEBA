@@ -59,7 +59,7 @@ function ChoixQcm({ type, choix, changer }) {
           </div>
         ))}
       </div>
-      <button type="button" className="text-xs text-primary underline mt-2" onClick={() => changer([...choix, { texte: "" }])}>{t("Ajouter une réponse")}</button>
+      <button type="button" className="text-xs text-primary underline mt-2 min-h-6" onClick={() => changer([...choix, { texte: "" }])}>{t("Ajouter une réponse")}</button>
     </fieldset>
   );
 }
@@ -148,11 +148,11 @@ export default function Banque() {
                 <p className="text-sm text-slate-900">{q.version?.enonce}</p>
                 <p className="text-xs text-slate-500">{libelle(TYPES_QUESTION, q.type)} - {q.subject_name || t("Toutes matières")} - {libelle(DIFFICULTES, q.difficulte)} - {q.version?.points} pt{q.prive ? ` - ${t("Privée")}` : ""}</p>
               </div>
-              <div className="flex gap-3 text-xs">
-                <button type="button" className="text-primary underline" onClick={() => { setErreurs({}); setF({ ...FORM_VIDE, ...formulaireDepuis(q) }); setOuvert(true); }}>{t("Modifier")}</button>
-                <button type="button" className="text-primary underline" onClick={() => dupliquer.mutate(q.id)}>{t("Dupliquer")}</button>
-                <button type="button" className="text-red-700 underline" onClick={() => setASupprimer(q)}>{t("Supprimer")}</button>
-                <button type="button" className="text-primary underline" onClick={() => archiver.mutate({ id: q.id, archive: !q.archive })}>{q.archive ? t("Restaurer") : t("Archiver")}</button>
+              <div className="flex flex-wrap gap-x-3 text-xs">
+                <button type="button" className="text-primary underline min-h-6" onClick={() => { setErreurs({}); setF({ ...FORM_VIDE, ...formulaireDepuis(q) }); setOuvert(true); }}>{t("Modifier")}</button>
+                <button type="button" className="text-primary underline min-h-6" onClick={() => dupliquer.mutate(q.id)}>{t("Dupliquer")}</button>
+                <button type="button" className="text-red-700 underline min-h-6" onClick={() => setASupprimer(q)}>{t("Supprimer")}</button>
+                <button type="button" className="text-primary underline min-h-6" onClick={() => archiver.mutate({ id: q.id, archive: !q.archive })}>{q.archive ? t("Restaurer") : t("Archiver")}</button>
               </div>
             </li>
           ))}

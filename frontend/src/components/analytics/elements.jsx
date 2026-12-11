@@ -56,7 +56,7 @@ export function CarteGraphique({ titre, description, contexte, population, unite
       {vide ? <Vide raison={raisonVide} /> : children}
       {detail && !vide && (
         <div className="mt-2">
-          <button type="button" className="text-xs font-medium text-feba-navy hover:underline inline-flex items-center gap-1"
+          <button type="button" className="text-xs font-medium text-feba-navy hover:underline inline-flex items-center gap-1 min-h-6"
             aria-expanded={ouvert} onClick={() => setOuvert((x) => !x)} data-testid={testid ? `${testid}-detail` : undefined}>
             <ChevronDown className={`w-3 h-3 transition-transform ${ouvert ? "rotate-180" : ""}`} aria-hidden="true" />
             {ouvert ? t("Masquer le détail") : t("Voir le détail")}
