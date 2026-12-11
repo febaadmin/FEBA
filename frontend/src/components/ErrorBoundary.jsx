@@ -1,7 +1,7 @@
 import { Component } from "react";
 import { AlertTriangle, RotateCcw, Home } from "lucide-react";
 import { tBoth } from "../i18n";
-import { estErreurChargementModule, rechargerUneFois, signalerErreurInterface } from "../utils/versionPerimee";
+import { estErreurChargementModule, signalerErreurInterface, signalerPuisRecharger } from "../utils/versionPerimee";
 
 /**
  * Error Boundary global — filet de sécurité contre les pages blanches.
@@ -28,10 +28,10 @@ export default class ErrorBoundary extends Component {
   componentDidCatch(error, info) {
     // Toujours tracer la cause racine — jamais silencieux.
     console.error("[ErrorBoundary] Erreur de rendu interceptée :", error, info?.componentStack);
-    const perimee = estErreurChargementModule(error);
-    signalerErreurInterface(perimee ? "chunk" : "rendu", error);
-    // Nouvelle version déployée pendant que l'onglet était ouvert : recharger une fois.
-    if (perimee) rechargerUneFois();
+    // Nouvelle version déployée pendant que l'onglet était ouvert : signaler, puis
+    // recharger une fois (après l'envoi du signalement, plafonné à 2 s).
+    if (estErreurChargementModule(error)) signalerPuisRecharger(error);
+    else signalerErreurInterface("rendu", error);
   }
 
   handleRetry = () => {

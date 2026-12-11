@@ -37,7 +37,14 @@ def _lire_bulletin(request, period):
     return int(brut) if brut in ("1", "2") else None
 
 
-def _log_grade(grade, old_value, old_comment, action, request_user, justification=""):
+def _log_grade(grade, old_value, old_comment, action, request_user, justification="", ancien_rattachement=None):
+    """
+    Trace une opération sur une note. `ancien_rattachement` = (période, bulletin) avant
+    l'opération ; par défaut : aucun pour une création, l'actuel sinon (suppression,
+    restauration). Un changement de bulletin est donc toujours lisible dans l'historique.
+    """
+    if ancien_rattachement is None:
+        ancien_rattachement = ("", None) if action == "create" else (grade.period, grade.bulletin)
     GradeHistory.objects.create(
         grade=grade,
         changed_by=request_user,
@@ -47,6 +54,10 @@ def _log_grade(grade, old_value, old_comment, action, request_user, justificatio
         new_comment=grade.comment or "",
         justification=justification,
         action=action,
+        old_period=ancien_rattachement[0] or "",
+        old_bulletin=ancien_rattachement[1],
+        new_period=grade.period,
+        new_bulletin=grade.bulletin,
     )
 
 
@@ -272,16 +283,25 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 from rest_framework.exceptions import PermissionDenied
                 raise PermissionDenied(err)
 
-        old_value   = instance.value
-        old_comment = instance.comment
-        new_value   = serializer.validated_data.get("value", old_value)
+        from django.db import transaction
 
-        if abs(float(new_value) - float(old_value)) > 5:
-            logger.warning(f"Large grade modification: {instance} by {self.request.user.email}")
+        # Note et historique ensemble : si l'un échoue, la note garde sa valeur ET son
+        # bulletin d'origine. Le verrou fige l'état « avant » lu pour l'historique.
+        with transaction.atomic():
+            instance = Grade.objects.select_for_update().get(pk=instance.pk)
+            serializer.instance = instance
+            old_value   = instance.value
+            old_comment = instance.comment
+            ancien      = (instance.period, instance.bulletin)
+            new_value   = serializer.validated_data.get("value", old_value)
 
-        grade = serializer.save()
-        _log_grade(grade, old_value, old_comment, "update", self.request.user,
-                   justification=self.request.data.get("justification", ""))
+            if abs(float(new_value) - float(old_value)) > 5:
+                logger.warning(f"Large grade modification: {instance} by {self.request.user.email}")
+
+            grade = serializer.save()
+            _log_grade(grade, old_value, old_comment, "update", self.request.user,
+                       justification=text_field(self.request.data, "justification") or "",
+                       ancien_rattachement=ancien)
 
     def perform_bulk_soft_delete(self, queryset, request):
         """Suppression groupée tracée comme la suppression unitaire."""
@@ -364,6 +384,18 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             grade = Grade.objects.select_for_update().get(pk=grade.pk)
             if not grade.is_deleted:
                 return Response({"detail": "Cette note n'est pas supprimée."}, status=400)
+            # Le bulletin de la note a pu être désactivé pendant sa suppression (la
+            # configuration ignore les notes supprimées) : on ne la remet jamais dans un
+            # bulletin inexistant, et on ne la déplace pas non plus sans le dire.
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from .models import verifier_bulletin
+            try:
+                verifier_bulletin(grade.school_year, grade.period, grade.bulletin)
+            except DjangoValidationError:
+                return Response({"bulletin": [
+                    f"Restauration impossible : la note appartient au bulletin {grade.bulletin} du {grade.period}, "
+                    f"qui n'est plus activé pour cette année. Réactivez ce bulletin dans la configuration des bulletins, "
+                    f"puis restaurez la note."]}, status=400)
             grade.is_deleted = False
             grade.deleted_at = None
             grade.deleted_by = None
@@ -1076,13 +1108,18 @@ def all_history_view(request):
             "subject_name":   h.grade.subject.name if h.grade.subject else "-",
             "school_year":    h.grade.school_year.name if h.grade.school_year else "-",
             "period":         h.grade.period,
+            "bulletin":       h.grade.bulletin,
+            "old_period":     h.old_period or None,
+            "old_bulletin":   h.old_bulletin,
+            "new_period":     h.new_period or None,
+            "new_bulletin":   h.new_bulletin,
             "old_value":      float(h.old_value) if h.old_value is not None else None,
             "new_value":      float(h.new_value) if h.new_value is not None else None,
             "old_comment":    h.old_comment,
             "new_comment":    h.new_comment,
             "justification":  h.justification,
             "action":         h.action,
-            "action_display": "Création" if h.action == "create" else "Modification",
+            "action_display": {"create": "Création", "delete": "Suppression"}.get(h.action, "Modification"),
             "changed_by":     h.changed_by.get_full_name() if h.changed_by else "-",
             "changed_at":     h.changed_at.isoformat(),
         })

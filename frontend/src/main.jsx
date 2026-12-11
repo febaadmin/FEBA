@@ -8,7 +8,7 @@ import { Toaster } from "react-hot-toast";
 import App from "./App";
 import { AcademyProvider } from "./context/AcademyContext";
 import "./index.css";
-import { rechargerUneFois, signalerErreurInterface } from "./utils/versionPerimee";
+import { signalerPuisRecharger } from "./utils/versionPerimee";
 
 // Vite signale ici un module de l'ancienne version introuvable (onglet ouvert
 // pendant un déploiement) : on charge la nouvelle version au lieu d'échouer.
@@ -16,8 +16,8 @@ import { rechargerUneFois, signalerErreurInterface } from "./utils/versionPerime
 // avec « undefined » et React échoue plus loin sur une erreur trompeuse. Si le
 // rechargement a déjà été tenté, l'écran d'erreur explique la nouvelle version.
 window.addEventListener("vite:preloadError", (event) => {
-  signalerErreurInterface("chunk", event.payload);
-  rechargerUneFois();
+  // Incident envoyé avant le rechargement (sinon le rechargement l'interrompait).
+  signalerPuisRecharger(event.payload);
 });
 
 // FIX v40 : ne JAMAIS réessayer les erreurs client 4xx (401/403/404) —

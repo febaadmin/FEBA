@@ -674,6 +674,13 @@ class GradeHistory(models.Model):
     old_comment   = models.TextField(blank=True)
     new_comment   = models.TextField(blank=True)
     justification = models.TextField(blank=True)
+    # Rattachement de la note avant / après l'opération (déc. 2026) : un déplacement
+    # « T1 · bulletin 1 → T1 · bulletin 2 » reste traçable, et le PDF du bulletin quitté
+    # est signalé périmé. Vides pour les entrées antérieures à ce suivi.
+    old_period    = models.CharField(max_length=10, blank=True, default='')
+    old_bulletin  = models.PositiveSmallIntegerField(null=True, blank=True)
+    new_period    = models.CharField(max_length=10, blank=True, default='')
+    new_bulletin  = models.PositiveSmallIntegerField(null=True, blank=True)
     action        = models.CharField(
         max_length=10,
         choices=[('create', 'Création'), ('update', 'Modification')],

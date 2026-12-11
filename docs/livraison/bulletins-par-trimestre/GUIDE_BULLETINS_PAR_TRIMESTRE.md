@@ -55,6 +55,19 @@ Chaque note porte une **période** (T1, T2, T3, examen) et un **bulletin** (1 ou
   - l'administrateur est limité à son académie ;
   - le super administrateur agit dans l'académie sélectionnée.
 
+### Changer le bulletin d'une note déjà enregistrée
+
+Dans **Notes → (clic sur une note) → Modifier**, le champ **« Bulletin de rattachement »** (distinct du « Type d'évaluation ») déplace la note vers l'autre bulletin de son trimestre.
+
+- Le bloc d'information affiche le trimestre et le bulletin actuel ; le bulletin enregistré est présélectionné.
+- Les choix viennent de la configuration de l'**année de la note** ; un trimestre à un seul bulletin affiche « Bulletin 1 », figé.
+- Seul le bulletin change : même note (même identifiant), même valeur, même type, même commentaire, même trimestre. Aucune note n'est créée ni supprimée.
+- Le serveur refuse (400) un bulletin non activé, un bulletin d'examen autre que 1 et un numéro inconnu ; une note d'une autre académie est introuvable (404).
+- L'opération est atomique : en cas d'erreur, la note garde son ancien bulletin.
+- L'historique enregistre l'ancien et le nouveau rattachement (« T1 · B1 → T1 · B2 »), l'auteur et la date.
+- Les moyennes du bulletin quitté, du bulletin rejoint, du trimestre et de l'année sont recalculées à la lecture (aucun cache). Le PDF déjà généré des **deux** bulletins est signalé « à régénérer » ; il n'est jamais remplacé automatiquement.
+- Partout, une note de trimestre est affichée avec son bulletin : « T1 · B1 », « T3 · B2 » (liste, élève, parent, enseignant, tableaux de bord, notes supprimées, historique, exports).
+
 ## 4. Calculs (moteur central `apps/grades/models.py`)
 
 | Moyenne | Règle |
@@ -101,6 +114,7 @@ Les statistiques (module Analyses) agrègent aussi par bulletin, puis par trimes
 Les migrations sont additives : `bulletins.0008_bulletins_par_trimestre`, `grades.0015_note_bulletin` et `evaluations.0003_epreuve_bulletin`.
 
 - Les notes, bulletins, opérations et épreuves existants reçoivent la valeur **1**. Il n'y a ni duplication ni suppression, et les moyennes restent identiques (voir le rapport de migration).
+- Contrôle sans modification, relançable à volonté : `python manage.py verifier_bulletins_notes [--school ID] [--json]`. Il compte les notes par trimestre et bulletin et signale, sans rien déplacer, une note sans trimestre reconnu ou un bulletin 2 hors configuration (code de sortie 1).
 - Une configuration est créée pour chaque année existante : 2/2/1 pour une académie présentielle, 1/1/1 pour une académie en ligne.
 - Contraintes ajoutées :
   - unicité (élève, année, période, numéro) ;

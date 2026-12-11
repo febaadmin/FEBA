@@ -34,6 +34,8 @@ import { useAcademy } from "../../context/AcademyContext";
 import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 import ChoixBulletin from "../../components/bulletins/ChoixBulletin";
+import ChampBulletinRattachement from "../../components/bulletins/ChampBulletinRattachement";
+import { rattachementCourt, deplacementBulletin } from "../../utils/bulletins";
 
 import { ageText, studentOptionLabel } from "../../utils/age";
 const PERIODS = [
@@ -116,6 +118,7 @@ export default function AdminGrades() {
       "Note":           parseFloat(g.value || 0).toFixed(2),
       "Lettre":         g.letter || "",
       "Période":        g.period || "",
+      "Bulletin":       ["T1", "T2", "T3"].includes(g.period) ? (g.bulletin ?? "") : "",
       "Commentaire":    g.comment || "",
       "Justification":  g.deleted_justification || "",
       "Supprimé par":   g.deleted_by_name || "",
@@ -134,7 +137,7 @@ export default function AdminGrades() {
       "Classe":        r.student_class || "",
       "Matière":       r.subject_name || "",
       "Période":       r.period || "",
-      "Bulletin":      ["T1", "T2", "T3"].includes(r.period) ? (r.bulletin || 1) : "",
+      "Bulletin":      ["T1", "T2", "T3"].includes(r.period) ? (r.bulletin ?? "") : "",
       "Type":          r.note_type_display || r.note_type || "",
       "Note":          parseFloat(r.value || 0).toFixed(2),
       "Lettre":        r.letter || "",
@@ -264,7 +267,16 @@ export default function AdminGrades() {
 
   const editMut = useMutation({
     mutationFn: ({ id, data }) => gradesAPI.update(id, data),
-    onSuccess: () => { toast.success(t("Note modifiée !")); setAddOpen(false); setEditItem(null); reset(); qc.invalidateQueries({ queryKey: ["grades"] }); qc.invalidateQueries({ queryKey: ["grades-deleted"] }); },
+    onSuccess: (res) => {
+      toast.success(t("Note modifiée !")); setAddOpen(false); setEditItem(null); reset();
+      // Le panneau « Détail de la note » affiche la note renvoyée par le serveur (nouveau bulletin).
+      const maj = res?.data;
+      if (maj?.id) setSelectedRow((prev) => (prev && prev.id === maj.id ? { ...prev, ...maj } : prev));
+      // Tout ce qui est calculé à partir des notes : liste, résumé, bilingue, historiques, bulletins.
+      for (const cle of ["grades", "grades-deleted", "grade-summary", "grade-bilingual", "grade-history", "grade-all-history", "bulletins"]) {
+        qc.invalidateQueries({ queryKey: [cle] });
+      }
+    },
     onError: (e) => toast.error(extractApiError(e)),
   });
 
@@ -309,7 +321,12 @@ export default function AdminGrades() {
       note_coefficient: 1,
     };
     if (editItem) {
-      editMut.mutate({ id: editItem.id, data: payload });
+      // Modification : seuls les champs modifiables sont envoyés (mise à jour partielle).
+      // Élève, matière, trimestre et année ne changent pas ; le bulletin est celui choisi
+      // dans « Bulletin de rattachement », sans repli silencieux (le serveur le vérifie).
+      const modif = { value: payload.value, note_type: d.note_type, comment: d.comment ?? "", justification: d.justification || "" };
+      if (["T1", "T2", "T3"].includes(editItem.period)) modif.bulletin = Number(d.bulletin) || Number(editItem.bulletin) || 1;
+      editMut.mutate({ id: editItem.id, data: modif });
     } else {
       addMut.mutate(payload);
     }
@@ -436,7 +453,7 @@ export default function AdminGrades() {
         {/* NOUVEAU : filtre élève */}
         {view === "list" && (
           <div className="min-w-48">
-            <select value={filterStudent} onChange={e => setFilterStudent(e.target.value)}
+            <select value={filterStudent} onChange={e => setFilterStudent(e.target.value)} data-testid="filtre-eleve"
               className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full">
               <option value="">{t("Tous les élèves")}</option>
               {students.map(s => <option key={s.id} value={s.id}>{s.full_name || `${s.first_name} ${s.last_name}`}</option>)}
@@ -547,6 +564,7 @@ export default function AdminGrades() {
                   {grades.slice((gradePage-1)*GRADES_PER_PAGE, gradePage*GRADES_PER_PAGE).map(r => (
                     <tr
                       key={r.id}
+                      data-testid={`note-${r.id}`}
                       onClick={() => setSelectedRow(selectedRow?.id === r.id ? null : r)}
                       className={`cursor-pointer transition-colors ${selectedRow?.id === r.id ? "bg-primary-50 border-l-4 border-l-blue-500" : bulkSelected.has(r.id) ? "bg-primary-50" : "hover:bg-gray-50"}`}
                     >
@@ -564,7 +582,7 @@ export default function AdminGrades() {
                       <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{ageText(r.student_age, r.student_age_status)}</td>
                       <td className="px-4 py-3 text-gray-600">{r.subject_name || r.subject}</td>
                       <td className="px-4 py-3 text-center">
-                        <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full whitespace-nowrap">{r.period}{["T1", "T2", "T3"].includes(r.period) && (deuxBulletins(r.period) || r.bulletin > 1) ? ` · B${r.bulletin || 1}` : ""}</span>
+                        <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span>
                       </td>
                       <td className="px-4 py-3 text-center text-xs text-gray-500">{t(r.note_type_display || r.note_type)}</td>
                       <td className="px-4 py-3 text-center">
@@ -621,7 +639,7 @@ export default function AdminGrades() {
                 fixed bottom-0 left-0 right-0 z-50
                 lg:inset-0 lg:flex lg:items-center lg:justify-center lg:p-6 lg:pointer-events-none
               `}>
-                <div className="bg-white rounded-t-2xl lg:rounded-2xl border border-primary-200 shadow-2xl overflow-hidden w-full lg:max-w-md lg:pointer-events-auto">
+                <div data-testid="panneau-detail-note" className="bg-white rounded-t-2xl lg:rounded-2xl border border-primary-200 shadow-2xl overflow-hidden w-full lg:max-w-md lg:pointer-events-auto">
                   <div className="bg-primary px-4 py-3 flex items-center justify-between">
                     <span className="text-white font-semibold text-sm">{t("Détail de la note")}</span>
                     <button onClick={() => setSelectedRow(null)} className="text-blue-200 hover:text-white transition">
@@ -636,13 +654,14 @@ export default function AdminGrades() {
                     {[
                       { label: t("Élève"),    value: selectedRow.student_name },
                       { label: t("Matière"),  value: selectedRow.subject_name },
-                      { label: t("Période"),  value: selectedRow.period },
-                      { label: t("Type"),     value: selectedRow.note_type_display || selectedRow.note_type },
-                      { label: t("Année"),    value: selectedRow.school_year_name },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="flex justify-between py-1.5 border-b border-gray-50 text-sm">
-                        <span className="text-gray-500">{label}</span>
-                        <span className="font-medium text-gray-800">{value || "-"}</span>
+                      { label: t("Trimestre"), value: t(selectedRow.period_display || selectedRow.period), testid: "detail-trimestre" },
+                      { label: t("Bulletin"),  value: t(selectedRow.bulletin_libelle || ""), testid: "detail-bulletin" },
+                      { label: t("Type d'évaluation"), value: t(selectedRow.note_type_display || selectedRow.note_type) },
+                      { label: t("Année scolaire"),    value: selectedRow.school_year_name },
+                    ].map(({ label, value, testid }) => (
+                      <div key={label} className="flex justify-between gap-3 py-1.5 border-b border-gray-50 text-sm">
+                        <span className="text-gray-500 shrink-0">{label}</span>
+                        <span className="font-medium text-gray-800 text-right min-w-0 break-words" data-testid={testid}>{value || "-"}</span>
                       </div>
                     ))}
                     <div className="flex justify-between py-1.5 border-b border-gray-50 text-sm">
@@ -897,7 +916,7 @@ export default function AdminGrades() {
                 <tr key={g.id} className="border-t border-red-100 hover:bg-red-50/50">
                   <td className="px-4 py-2 text-slate-700">{g.student_name}</td>
                   <td className="px-4 py-2 text-slate-600">{g.subject_name}</td>
-                  <td className="px-4 py-2 text-slate-500">{g.period}</td>
+                  <td className="px-4 py-2 text-slate-500 whitespace-nowrap">{rattachementCourt(g.period, g.bulletin)}</td>
                   <td className="px-4 py-2 text-right font-mono text-red-700 line-through">{g.value}/20</td>
                   <td className="px-4 py-2 text-slate-400 text-xs">{g.deleted_by_name || "-"}</td>
                   <td className="px-4 py-2">
@@ -964,10 +983,13 @@ export default function AdminGrades() {
                     <td className="px-4 py-2 font-medium text-gray-800">{h.student_name}</td>
                     <td className="px-4 py-2 text-gray-600">{h.subject_name}</td>
                     <td className="px-4 py-2 text-center">
-                      <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full">{h.period}</span>
+                      <span className="text-xs font-medium px-2 py-0.5 bg-primary-100 text-primary-700 rounded-full whitespace-nowrap">{rattachementCourt(h.period, h.bulletin)}</span>
+                      {deplacementBulletin(h) && (
+                        <div className="mt-1 text-xs text-amber-700 whitespace-nowrap">{t("Déplacée : {d}", { d: deplacementBulletin(h) })}</div>
+                      )}
                     </td>
                     <td className="px-4 py-2 text-center">
-                      <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${h.action === "create" ? "bg-green-100 text-green-700" : "bg-orange-100 text-orange-700"}`}>
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${h.action === "create" ? "bg-green-100 text-green-700" : h.action === "delete" ? "bg-red-100 text-red-700" : "bg-orange-100 text-orange-700"}`}>
                         {h.action_display}
                       </span>
                     </td>
@@ -990,10 +1012,11 @@ export default function AdminGrades() {
           {editItem ? (
             <div className="bg-primary-50 border border-primary-200 rounded-xl p-3 text-sm">
               <div className="font-semibold text-primary-800 mb-1">{t("Note sélectionnée : modification")}</div>
-              <div className="text-primary-700 space-y-0.5">
+              <div className="text-primary-700 space-y-0.5 break-words">
                 <div><span className="text-blue-500">{t("Élève :")}</span> {editItem.student_name}</div>
                 <div><span className="text-blue-500">{t("Matière :")}</span> {editItem.subject_name}</div>
-                <div><span className="text-blue-500">{t("Période :")}</span> {editItem.period}</div>
+                <div><span className="text-blue-500">{t("Trimestre :")}</span> <span data-testid="edition-trimestre">{t(editItem.period_display || editItem.period)}</span></div>
+                <div><span className="text-blue-500">{t("Bulletin actuel :")}</span> <span data-testid="edition-bulletin-actuel">{t(editItem.bulletin_libelle || "")}</span></div>
               </div>
             </div>
           ) : (
@@ -1031,7 +1054,9 @@ export default function AdminGrades() {
               )}
             </div>
           )}
-          <div className="grid grid-cols-3 gap-3">
+          {/* Note et bulletin côte à côte (à partir de 640 px) ; type d'évaluation sur toute
+              la largeur : « Interrogation / Devoir de classe » n'est jamais coupé. */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t("Note (/20) *")}</label>
               {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
@@ -1040,12 +1065,17 @@ export default function AdminGrades() {
                 type="text" inputMode="decimal" autoComplete="off" placeholder="0–20"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">{t("Type *")}</label>
-              <select {...register("note_type")} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-                {NOTE_TYPES.map(nt => <option key={nt.value} value={nt.value}>{t(nt.label)}</option>)}
-              </select>
-            </div>
+            {editItem && (
+              <ChampBulletinRattachement note={editItem} value={bulletinSaisi}
+                onChange={(v) => setValue("bulletin", v)}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            )}
+          </div>
+          <div>
+            <label htmlFor="edition-type" className="block text-sm font-medium text-gray-700 mb-1">{t("Type d'évaluation *")}</label>
+            <select id="edition-type" data-testid="edition-type" {...register("note_type")} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              {NOTE_TYPES.map(nt => <option key={nt.value} value={nt.value}>{t(nt.label)}</option>)}
+            </select>
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">{t("Commentaire")}</label>
@@ -1103,14 +1133,14 @@ export default function AdminGrades() {
             <div key={h.id || i} className="border border-slate-100 rounded-xl p-4 bg-slate-50">
               <div className="flex items-center justify-between mb-2">
                 <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${h.action === 'create' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                  {h.action === 'create' ? 'Création' : 'Modification'}
+                  {h.action === 'create' ? t('Création') : h.action === 'delete' ? t('Suppression') : t('Modification')}
                 </span>
                 <span className="text-xs text-slate-400 flex items-center gap-1">
                   <Clock className="w-3 h-3" />
                   {new Date(h.changed_at).toLocaleString('fr-FR')}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div>
                   <span className="text-slate-500">{t("Ancienne valeur :")}</span>
                   <span className="ml-1 font-semibold text-red-600">{h.old_value != null ? `${h.old_value}/20` : '-'}</span>
@@ -1120,6 +1150,11 @@ export default function AdminGrades() {
                   <span className="ml-1 font-semibold text-green-700">{h.new_value != null ? `${h.new_value}/20` : '-'}</span>
                 </div>
               </div>
+              {deplacementBulletin(h) && (
+                <div className="mt-2 text-xs text-amber-800 bg-amber-50 rounded-lg p-2 border border-amber-100" data-testid="historique-deplacement">
+                  {t("Note déplacée : {d}", { d: deplacementBulletin(h) })}
+                </div>
+              )}
               {h.justification && (
                 <div className="mt-2 text-xs text-slate-600 bg-white rounded-lg p-2 border border-slate-100">
                   <span className="font-semibold">{t("Justification :")}</span> {h.justification}

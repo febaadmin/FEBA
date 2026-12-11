@@ -16,6 +16,7 @@ class GradeHistorySerializer(serializers.ModelSerializer):
         model = GradeHistory
         fields = ['id', 'grade', 'changed_by', 'changed_by_name', 'old_value',
                   'new_value', 'old_comment', 'new_comment', 'justification',
+                  'old_period', 'old_bulletin', 'new_period', 'new_bulletin',
                   'action', 'changed_at']
 
     def get_changed_by_name(self, obj):
@@ -44,6 +45,13 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
     appreciation    = serializers.SerializerMethodField()
     deleted_by_name = serializers.SerializerMethodField()
     history         = GradeHistorySerializer(many=True, read_only=True)
+    # Libellés de rattachement fournis par le serveur (« Trimestre 1 », « Bulletin 2 ») :
+    # liste, détail et modification affichent la même donnée, jamais une valeur supposée.
+    period_display  = serializers.CharField(source='get_period_display', read_only=True)
+    bulletin_libelle = serializers.SerializerMethodField()
+    # Justification saisie lors de la suppression (export « Notes supprimées » : la colonne
+    # était toujours vide, le champ n'existait pas).
+    deleted_justification = serializers.SerializerMethodField()
 
     class Meta:
         model = Grade
@@ -54,10 +62,10 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
             'id', 'student', 'student_name', 'subject', 'subject_name',
             'subject_coefficient', 'teacher', 'teacher_name',
             'school_year', 'school_year_name',
-            'period', 'bulletin', 'value', 'note_type', 'note_type_display', 'note_type_label',
+            'period', 'period_display', 'bulletin', 'bulletin_libelle', 'value', 'note_type', 'note_type_display', 'note_type_label',
             'note_coefficient', 'comment', 'graded_at',
             'letter', 'meaning', 'appreciation',
-            'is_deleted', 'deleted_at', 'deleted_by', 'deleted_by_name',
+            'is_deleted', 'deleted_at', 'deleted_by', 'deleted_by_name', 'deleted_justification',
             'created_at', 'updated_at',
             'history',
         ] + ACADEMY_FIELDS + STUDENT_AGE_FIELDS
@@ -86,6 +94,17 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
             if refus:
                 raise serializers.ValidationError({"subject": refus})
         return attrs
+
+    def get_deleted_justification(self, obj):
+        if not obj.is_deleted:
+            return ""
+        entree = next((h for h in obj.history.all() if h.action == "delete"), None)   # le plus récent d'abord
+        return entree.justification if entree else ""
+
+    def get_bulletin_libelle(self, obj):
+        if obj.period not in ('T1', 'T2', 'T3'):
+            return "Bulletin d'examen"
+        return f"Bulletin {obj.bulletin}"
 
     def get_note_type_label(self, obj):
         return obj.get_note_type_display()

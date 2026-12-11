@@ -24,6 +24,8 @@ import { extractApiError } from "../../utils/errors";
 import { t, dateLocale } from "../../i18n";
 import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
 import ChoixBulletin from "../../components/bulletins/ChoixBulletin";
+import ChampBulletinRattachement from "../../components/bulletins/ChampBulletinRattachement";
+import { rattachementCourt, deplacementBulletin } from "../../utils/bulletins";
 
 import { ageColumn, studentOptionLabel } from "../../utils/age";
 const NOTE_TYPES = [
@@ -130,7 +132,7 @@ export default function TeacherGrades() {
   const updateMut = useMutation({
     mutationFn: ({ id, data }) => gradesAPI.update(id, data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["teacher-grades"] });
+      for (const cle of ["teacher-grades", "grade-history"]) qc.invalidateQueries({ queryKey: [cle] });
       toast.success(t("Note modifiée !"));
       setEditItem(null); setModalOpen(false);
       reset({ period: "T1", bulletin: 1, note_type: "devoir" });
@@ -149,6 +151,8 @@ export default function TeacherGrades() {
   const restoreMut = useMutation({
     mutationFn: gradesAPI.restore,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["teacher-grades"] }); toast.success(t("Note restaurée !")); },
+    // Refus du serveur (ex. bulletin désactivé depuis la suppression) : message affiché.
+    onError: (e) => toast.error(extractApiError(e)),
   });
 
   /* ── Helpers ───────────────────────────────────────────────────────────── */
@@ -173,7 +177,10 @@ export default function TeacherGrades() {
     // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
     const numero = configSaisie.numeros(d.period).includes(Number(d.bulletin)) ? Number(d.bulletin) : 1;
     if (editItem) {
-      updateMut.mutate({ id: editItem.id, data: { value, period: d.period, bulletin: numero, note_type: d.note_type, comment: d.comment, justification: d.justification } });
+      // Modification : le bulletin choisi dans « Bulletin de rattachement » est envoyé tel
+      // quel (jamais ramené à 1 faute de configuration chargée) ; le serveur le vérifie.
+      const rattache = ["T1", "T2", "T3"].includes(d.period) ? (Number(d.bulletin) || 1) : 1;
+      updateMut.mutate({ id: editItem.id, data: { value, period: d.period, bulletin: rattache, note_type: d.note_type, comment: d.comment, justification: d.justification } });
     } else {
       // V8 : le poids d'une évaluation vaut toujours 1 — envoyé
       // explicitement, jamais repris d'un état de formulaire.
@@ -188,15 +195,17 @@ export default function TeacherGrades() {
     ageColumn("student_age"),
     { key: "class",            label: t("Classe"),        render: r => r.student_class || r.class_name || "-" },
     { key: "subject",          label: t("Matière"),      accessor: "subject_name" },
-    { key: "period",           label: t("Période"),      render: r => (["T1", "T2", "T3"].includes(r.period) && (config.numeros(r.period).length > 1 || r.bulletin > 1))
-        ? <span className="whitespace-nowrap">{r.period} · B{r.bulletin || 1}</span> : r.period },
+    { key: "period",           label: t("Période"),      render: r => <span className="whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span> },
     { key: "note_type",        label: t("Type"),         render: r => r.note_type_label || r.note_type || "-" },
     { key: "value",            label: t("Note"),         render: r => <span className={nc(r.value)}>{r.value}/20</span> },
     { key: "appr",             label: t("Appréciation"), accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
   ];
 
   const histCols = [
-    { key: "action", label: t("Action"),  render: r => <span className={r.action === "create" ? "text-green-600" : "text-amber-600"}>{r.action === "create" ? t("Création") : t("Modification")}</span> },
+    { key: "action", label: t("Action"),  render: r => <span className={r.action === "create" ? "text-green-600" : r.action === "delete" ? "text-red-600" : "text-amber-600"}>{r.action === "create" ? t("Création") : r.action === "delete" ? t("Suppression") : t("Modification")}</span> },
+    { key: "rattachement", label: t("Bulletin"), render: r => deplacementBulletin(r)
+        ? <span className="text-amber-700 whitespace-nowrap">{deplacementBulletin(r)}</span>
+        : (r.new_period ? <span className="whitespace-nowrap">{rattachementCourt(r.new_period, r.new_bulletin)}</span> : "-") },
     { key: "old",    label: t("Anc."),    render: r => r.old_value != null ? `${r.old_value}/20` : "-" },
     { key: "new",    label: t("Nouv."),   render: r => `${r.new_value}/20` },
     { key: "by",     label: t("Par"),     accessor: "changed_by_name" },
@@ -294,6 +303,8 @@ export default function TeacherGrades() {
               <h2 className="font-bold text-slate-800">{t("Historique")} : {viewItem.student_name} / {viewItem.subject_name}</h2>
               <button onClick={() => setViewItem(null)} className="text-slate-400 hover:text-slate-600 text-2xl">×</button>
             </div>
+            <p className="text-sm text-slate-600">{t("Trimestre :")} <strong data-testid="detail-trimestre">{t(viewItem.period_display || viewItem.period)}</strong>
+              {" · "}{t("Bulletin :")} <strong data-testid="detail-bulletin">{t(viewItem.bulletin_libelle || "")}</strong></p>
             <DataTable columns={histCols} data={history} />
           </div>
         </div>
@@ -335,11 +346,13 @@ export default function TeacherGrades() {
           )}
 
           {editItem && (
-            <div className="bg-slate-50 rounded-xl px-4 py-3 text-sm text-slate-600">{t("Modification de")} <strong>{editItem.student_name}</strong> en <strong>{editItem.subject_name}</strong>
+            <div className="bg-slate-50 rounded-xl px-4 py-3 text-sm text-slate-600 break-words">{t("Modification de")} <strong>{editItem.student_name}</strong> en <strong>{editItem.subject_name}</strong>
+              <div className="mt-1">{t("Trimestre :")} <strong data-testid="edition-trimestre">{t(editItem.period_display || editItem.period)}</strong>
+                {" · "}{t("Bulletin actuel :")} <strong data-testid="edition-bulletin-actuel">{t(editItem.bulletin_libelle || "")}</strong></div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label">{t("Note (0–20) *")}</label>
               {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
@@ -358,7 +371,12 @@ export default function TeacherGrades() {
             </div>
           </div>
 
-          {["T1", "T2", "T3"].includes(periodeSaisie) && (
+          {editItem && (
+            <ChampBulletinRattachement className="input" value={bulletinSaisi} onChange={(v) => setValue("bulletin", v)}
+              note={{ ...editItem, period: periodeSaisie,
+                      bulletin: periodeSaisie === editItem.period ? editItem.bulletin : 1 }} />
+          )}
+          {!editItem && ["T1", "T2", "T3"].includes(periodeSaisie) && (
             <div>
               <label className="label" htmlFor="saisie-bulletin">{t("Bulletin *")}</label>
               <ChoixBulletin id="saisie-bulletin" periode={periodeSaisie} numeros={configSaisie.numeros}
@@ -366,9 +384,9 @@ export default function TeacherGrades() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div>
             <div>
-              <label className="label">{t("Type de note *")}</label>
+              <label className="label">{t("Type d'évaluation *")}</label>
               <select {...register("note_type", { required: true })} className="input">
                 {NOTE_TYPES.map(nt => <option key={nt.value} value={nt.value}>{t(nt.label)}</option>)}
               </select>

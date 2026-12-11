@@ -76,15 +76,22 @@ export default async function () {
       await p.waitForTimeout(1500);
       ok(S, "écran : comparaison avec la période précédente", await p.getByTestId("periode-precedente").count() === 1);
       const serie = filtre.donnees.devises[0].serie;
-      const pleine = [...serie].reverse().find((c) => c.encaisse_minor > 0) || serie[serie.length - 1];
-      // Clic sur la vraie barre du graphique (la dernière non vide = la dernière case encaissée).
+      // Clic sur la vraie barre du graphique : la plus haute = la case la mieux encaissée.
+      // (L'ancienne règle « dernière barre de plus d'1 px » visait une autre case dès que la
+      // dernière case encaissée était trop petite pour être dessinée sur plus d'1 px.)
+      const pleine = serie.reduce((a, c) => ((c.encaisse_minor || 0) > (a.encaisse_minor || 0) ? c : a), serie[0]);
       const barres = p.locator("[data-testid=paiements-graphique] .recharts-bar-rectangle path");
-      let derniere = -1;
-      for (let i = 0; i < await barres.count(); i++) if ((await barres.nth(i).boundingBox())?.height > 1) derniere = i;
+      let derniere = -1, haut = 0;
+      for (let i = 0; i < await barres.count(); i++) {
+        const h = (await barres.nth(i).boundingBox())?.height || 0;
+        if (h > haut) { haut = h; derniere = i; }
+      }
       await barres.nth(derniere).click();
       await p.getByTestId("detail-paiements").waitFor({ timeout: 10000 });
       const attendu = (await api("GET", `/payments/tableau-de-bord/detail/?periode=12m&niveau=${niveau.id}&case=${pleine.date}`, jt)).donnees.total;
-      ok(S, "écran : détail d'une barre (même nombre que l'API)", (await p.getByTestId("detail-total").innerText()) === String(attendu));
+      const affiche = await p.getByTestId("detail-total").innerText();
+      ok(S, "écran : détail d'une barre (même nombre que l'API)", affiche === String(attendu),
+        `écran ${affiche} / API ${attendu} (case ${pleine.date}, barre ${derniere}/${await barres.count()}, ${await p.getByTestId("detail-paiements").innerText().then((x) => x.slice(0, 120))})`);
       await p.keyboard.press("Escape");
     } else {
       ok(S, "écran : état vide explicite avec filtre", (await p.getByTestId("paiements-vide").innerText()).includes("filtres"));

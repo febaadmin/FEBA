@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { rattachementCourt } from "../../utils/bulletins";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardAPI, announcementsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
@@ -120,7 +121,7 @@ export default function StudentHome() {
                   <div key={i} className="flex items-center justify-between py-2 border-b border-slate-50 last:border-0">
                     <div>
                       <p className="text-sm font-medium text-slate-800">{g.subject}</p>
-                      <p className="text-xs text-slate-400">{g.period} • Coeff: {g.coefficient}</p>
+                      <p className="text-xs text-slate-400">{rattachementCourt(g.period, g.bulletin)} • Coeff: {g.coefficient}</p>
                     </div>
                     <span className={`font-bold ${color}`}>{g.value}/20</span>
                   </div>
