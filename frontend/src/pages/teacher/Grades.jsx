@@ -20,6 +20,8 @@ import Modal from "../../components/ui/Modal";
 import SearchableSelect from "../../components/ui/SearchableSelect";
 import BulkGradeModal from "../../components/grades/BulkGradeModal";
 import { isValidGrade, gradePayloadValue } from "../../utils/gradeInput";
+import { formatNote, niveauNote } from "../../utils/bareme";
+import useBaremeEleve from "../../hooks/useBaremeEleve";
 import { extractApiError } from "../../utils/errors";
 import { t, dateLocale } from "../../i18n";
 import { useConfigurationBulletins } from "../../hooks/useConfigurationBulletins";
@@ -69,6 +71,9 @@ export default function TeacherGrades() {
   const configSaisie = useConfigurationBulletins(watch("school_year") || currentYear?.id);
   const periodeSaisie = watch("period");
   const bulletinSaisi = Number(watch("bulletin")) || 1;
+  // Barème de l'élève (20 par défaut) ; en modification, celui renvoyé avec la note.
+  const baremeEleve = useBaremeEleve(watch("student"), watch("school_year") || currentYear?.id);
+  const baremeSaisie = editItem ? (Number(editItem.bareme) === 10 ? 10 : 20) : baremeEleve;
   const students    = studData?.data?.results  || studData?.data  || [];
   const rawSubjects = subjData?.data;
   const subjects    = Array.isArray(rawSubjects) ? rawSubjects : (rawSubjects?.results || []);
@@ -156,7 +161,7 @@ export default function TeacherGrades() {
   });
 
   /* ── Helpers ───────────────────────────────────────────────────────────── */
-  const nc = v => { const n = parseFloat(v); if (n >= 14) return "text-green-600 font-bold"; if (n >= 10) return "text-amber-600 font-medium"; return "text-red-500 font-medium"; };
+  const nc = (v, b) => ({ bon: "text-green-600 font-bold", moyen: "text-amber-600 font-medium" })[niveauNote(v, b)] || "text-red-500 font-medium";
 
   const openEdit = (g) => {
     setEditItem(g);
@@ -173,7 +178,7 @@ export default function TeacherGrades() {
   const onSubmit = (d) => {
     // V7 : la note est normalisée (virgule → point) sans jamais être altérée ;
     // « 10 » reste « 10 ». La valeur envoyée = exactement la valeur saisie.
-    const value = gradePayloadValue(d.value);
+    const value = gradePayloadValue(d.value, baremeSaisie);
     // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
     const numero = configSaisie.numeros(d.period).includes(Number(d.bulletin)) ? Number(d.bulletin) : 1;
     if (editItem) {
@@ -197,7 +202,7 @@ export default function TeacherGrades() {
     { key: "subject",          label: t("Matière"),      accessor: "subject_name" },
     { key: "period",           label: t("Période"),      render: r => <span className="whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span> },
     { key: "note_type",        label: t("Type"),         render: r => r.note_type_label || r.note_type || "-" },
-    { key: "value",            label: t("Note"),         render: r => <span className={nc(r.value)}>{r.value}/20</span> },
+    { key: "value",            label: t("Note"),         render: r => <span className={nc(r.value, r.bareme)}>{formatNote(r.value, r.bareme)}</span> },
     { key: "appr",             label: t("Appréciation"), accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
   ];
 
@@ -206,8 +211,8 @@ export default function TeacherGrades() {
     { key: "rattachement", label: t("Bulletin"), render: r => deplacementBulletin(r)
         ? <span className="text-amber-700 whitespace-nowrap">{deplacementBulletin(r)}</span>
         : (r.new_period ? <span className="whitespace-nowrap">{rattachementCourt(r.new_period, r.new_bulletin)}</span> : "-") },
-    { key: "old",    label: t("Anc."),    render: r => r.old_value != null ? `${r.old_value}/20` : "-" },
-    { key: "new",    label: t("Nouv."),   render: r => `${r.new_value}/20` },
+    { key: "old",    label: t("Anc."),    render: r => formatNote(r.old_value, r.bareme) },
+    { key: "new",    label: t("Nouv."),   render: r => formatNote(r.new_value, r.bareme) },
     { key: "by",     label: t("Par"),     accessor: "changed_by_name" },
     { key: "just",   label: t("Justif."), accessor: "justification" },
     { key: "at",     label: t("Date"),    render: r => new Date(r.changed_at).toLocaleString(dateLocale()) },
@@ -354,11 +359,11 @@ export default function TeacherGrades() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="label">{t("Note (0–20) *")}</label>
+              <label className="label">{t("Note (0–{b}) *", { b: baremeSaisie })}</label>
               {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
                   flèches / compteurs ; la note tapée n'est jamais altérée. */}
-              <input {...register("value", { required: true, validate: v => isValidGrade(v) || t("Note entre 0 et 20.") })}
-                type="text" inputMode="decimal" autoComplete="off" placeholder="0–20" className="input" />
+              <input {...register("value", { required: true, validate: v => isValidGrade(v, baremeSaisie) || t("Note entre 0 et {b}.", { b: baremeSaisie }) })}
+                type="text" inputMode="decimal" autoComplete="off" placeholder={`0–${baremeSaisie}`} className="input" data-testid="saisie-note" />
             </div>
             <div>
               <label className="label">{t("Période *")}</label>
@@ -422,7 +427,7 @@ export default function TeacherGrades() {
             });
           }
         }}>
-          <p className="text-sm text-slate-600">{`${deleteItem?.student_name}, ${deleteItem?.subject_name} (${deleteItem?.value}/20)`}</p>
+          <p className="text-sm text-slate-600">{`${deleteItem?.student_name}, ${deleteItem?.subject_name} (${formatNote(deleteItem?.value, deleteItem?.bareme)})`}</p>
           <div>
             <label className="label" htmlFor="grade-del-just">{t("Justification de suppression*")}</label>
             <textarea id="grade-del-just" name="justification" required className="input" rows={2} placeholder={t("Motif obligatoire : erreur de saisie, doublon…")} />

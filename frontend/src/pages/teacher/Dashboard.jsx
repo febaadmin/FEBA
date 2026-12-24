@@ -8,6 +8,7 @@ import { BookOpen, Users, FileText, Calendar, ClipboardList, Megaphone } from "l
 import { motion } from "framer-motion";
 import AnnouncementModal from "../../components/ui/AnnouncementModal";
 import { t } from "../../i18n";
+import { formatNote, niveauNote } from "../../utils/bareme";
 
 export default function TeacherDashboard() {
   const [selectedAnn, setSelectedAnn] = useState(null);
@@ -65,14 +66,14 @@ export default function TeacherDashboard() {
             <h3 className="font-semibold text-slate-800 mb-4">{t("Dernières Notes Saisies")}</h3>
             <div className="space-y-2">
               {d.recent_grades.map((g, i) => {
-                const color = g.value >= 14 ? "text-success" : g.value >= 10 ? "text-amber-600" : "text-danger";
+                const color = { bon: "text-success", moyen: "text-amber-600" }[niveauNote(g.value, g.bareme)] || "text-danger";
                 return (
                   <div key={i} className="flex items-center justify-between py-2 border-b border-slate-50 last:border-0">
                     <div>
                       <p className="text-sm font-medium text-slate-800">{g.student}</p>
                       <p className="text-xs text-slate-400">{g.subject} • {rattachementCourt(g.period, g.bulletin)} • {g.date}</p>
                     </div>
-                    <span className={`font-bold ${color}`}>{g.value}/20</span>
+                    <span className={`font-bold ${color}`}>{formatNote(g.value, g.bareme)}</span>
                   </div>
                 );
               })}

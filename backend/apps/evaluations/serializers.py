@@ -78,6 +78,13 @@ class EpreuveSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "statut", "resultats_publies", "created_at"]
         extra_kwargs = {"school_year": {"required": False}, "politique": {"required": False}}
 
+    def to_representation(self, obj):
+        """`bareme` : barème dans lequel les notes de l'épreuve sont restituées (classe)."""
+        from apps.grades.bareme import bareme_classe
+        data = super().to_representation(obj)
+        data["bareme"] = bareme_classe(obj.class_obj, obj.school_year) if obj.class_obj_id else 20
+        return data
+
     def validate_note_max(self, valeur):
         if valeur is not None and valeur != 20:
             raise serializers.ValidationError("Toutes les notes de FEBA sont sur 20 : la note maximale d'une épreuve est 20.")
@@ -135,3 +142,12 @@ class CopieSerializer(serializers.ModelSerializer):
 
     def get_a_transfert(self, obj):
         return obj.transferts.exists()
+
+    def to_representation(self, obj):
+        """Note restituée dans le barème actif de la classe de l'épreuve (enregistrée sur 20)."""
+        from apps.grades.bareme import affichage_float, bareme_classe
+        data = super().to_representation(obj)
+        bareme = bareme_classe(obj.epreuve.class_obj, obj.epreuve.school_year)
+        data["note_echelle"] = None if obj.note_echelle is None else f"{affichage_float(obj.note_echelle, bareme):.2f}"
+        data["bareme"] = bareme
+        return data

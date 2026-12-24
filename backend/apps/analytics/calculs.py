@@ -138,17 +138,29 @@ def generales_eleves(qs, periode=None):
 
 
 class Bareme:
-    """Échelle d'affichage : toujours 20 (déc. 2026). Conservée pour la forme des réponses."""
+    """Barème d'affichage d'une analyse (calculs toujours sur 20, apps.grades.bareme).
 
-    def __init__(self, niveaux_ids=None):
-        self.mixte = False
-        self.valeur = VINGT
+    Tous les niveaux du périmètre ont le même barème configuré → ce barème (10 si
+    l'académie l'a choisi pour sa maternelle ou son primaire). Niveaux de barèmes
+    différents → 20, avec `bareme_mixte` : deux barèmes ne sont jamais mélangés dans une
+    même série de valeurs.
+    """
+
+    def __init__(self, niveaux_ids=None, annee=None):
+        from apps.grades.bareme import bareme_cycle
+        from apps.schools.models import Level
+        ids = {i for i in (niveaux_ids or ()) if i}
+        cycles = set(Level.objects.filter(pk__in=ids).values_list("cycle", flat=True)) if ids else set()
+        baremes = {bareme_cycle(annee, c) for c in cycles} or {20}
+        self.mixte = len(baremes) > 1
+        self.valeur = Decimal(baremes.pop()) if not self.mixte else VINGT
 
     def aff(self, v20):
-        return None if v20 is None else _r(arrondi(v20))
+        from apps.grades.bareme import affichage_float
+        return affichage_float(v20, int(self.valeur))
 
     def dict(self):
-        return {"bareme": 20, "bareme_mixte": False}
+        return {"bareme": int(self.valeur), "bareme_mixte": self.mixte}
 
 
 def _matieres(ids):
@@ -200,7 +212,7 @@ def resultats(ctx, params):
     seuil20 = seuil / 100 * VINGT
     qs = notes(ctx)
     eleves = generales_eleves(qs, ctx.periode)
-    bareme = Bareme({e["niveau"] for e in eleves.values()} | ({ctx.niveau.pk} if ctx.niveau else set()))
+    bareme = Bareme({e["niveau"] for e in eleves.values()} | ({ctx.niveau.pk} if ctx.niveau else set()), ctx.annee)
     valeurs = [e["moyenne"] for e in eleves.values()]
 
     # Répartition en tranches du barème d'affichage (5 tranches égales).
@@ -279,7 +291,7 @@ def matieres(ctx, params):
     seuil20 = seuil / 100 * VINGT
     lignes = agreger(notes(ctx), "student_id", "subject_id", "niveau_ref", periode=ctx.periode)
     infos = _matieres({l["subject_id"] for l in lignes})
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     par = defaultdict(list)
     for l in lignes:
         par[l["subject_id"]].append(l)
@@ -309,7 +321,7 @@ def enseignants(ctx, params):
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)       # un enseignant ne voit que ses propres lignes
     lignes = agreger(qs, "teacher_id", "classe_ref", "subject_id", "student_id", "niveau_ref", periode=ctx.periode)
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     profs = {t.pk: t.user.get_full_name() for t in Teacher.objects.filter(pk__in={l["teacher_id"] for l in lignes}).select_related("user")}
     classes = {c.pk: c.name for c in Class.objects.filter(pk__in={l["classe_ref"] for l in lignes})}
     infos = _matieres({l["subject_id"] for l in lignes})
@@ -442,7 +454,7 @@ def eleve(ctx, eleve_obj):
     lignes = agreger(qs, "subject_id", "period")
     infos = _matieres({l["subject_id"] for l in lignes})
     niveau = getattr(eleve_obj.current_class, "level", None)
-    bareme = Bareme({getattr(niveau, "pk", None)})
+    bareme = Bareme({getattr(niveau, "pk", None)}, ctx.annee)
     par_matiere = defaultdict(dict)
     for l in lignes:
         par_matiere[l["subject_id"]][l["period"]] = {"moyenne": bareme.aff(l["moy"]), "notes": l["n"]}
@@ -460,7 +472,7 @@ def eleve(ctx, eleve_obj):
         "eleve": {"id": eleve_obj.pk, "nom": eleve_obj.get_full_name(), "classe": getattr(eleve_obj.current_class, "name", None)},
         "annee": {"id": ctx.annee.pk, "nom": ctx.annee.name}, **bareme.dict(),
         "moyennes_generales": generales,
-        "moyenne_annuelle": annuel.pour_api(),
+        "moyenne_annuelle": {**annuel.pour_api(), "valeur": bareme.aff(annuel.valeur)},
         "matieres": sorted([{"id": sid, "nom": getattr(infos.get(sid), "name", "?"),
                              "coefficient": getattr(infos.get(sid), "coefficient", None), "periodes": p}
                             for sid, p in par_matiere.items()], key=lambda x: x["nom"]),
@@ -532,7 +544,7 @@ def classes_detail(ctx, params):
     seuil = _seuil(params)
     seuil20 = seuil / 100 * VINGT
     eleves = generales_eleves(notes(ctx), ctx.periode)
-    bareme = Bareme()
+    bareme = Bareme({e["niveau"] for e in eleves.values()}, ctx.annee)
     toutes = notes(ctx, avec_periode=False)
     evol = defaultdict(list)
     for p in PERIODES_ORDRE:
@@ -579,7 +591,7 @@ def enseignants_profils(ctx, params):
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)
     lignes = agreger(qs, "teacher_id", "student_id", "subject_id", "classe_ref", "niveau_ref", periode=ctx.periode)
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     toutes = agreger((notes(ctx, avec_periode=False) if ctx.est_personnel else notes(ctx, avec_periode=False).filter(teacher__user=ctx.user)), "teacher_id", "student_id", "subject_id", "period")
     evol = _evolution(toutes, "teacher_id", bareme, seuil20)
     ids = {l["teacher_id"] for l in lignes}

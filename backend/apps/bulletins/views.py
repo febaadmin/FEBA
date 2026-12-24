@@ -34,7 +34,7 @@ from rest_framework.views import APIView
 from django.utils import timezone
 from apps.accounts.permissions import IsAdminOrAbove
 from apps.core.tenancy import get_request_school, IsSameTenant
-from .models import Bulletin, BulletinOperation
+from .models import Bulletin, BulletinOperation, ConfigurationBulletins
 from .serializers import BulletinOperationSerializer, BulletinSerializer
 
 logger = logging.getLogger("apps")
@@ -174,12 +174,17 @@ class BulletinViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
         bulletin = self.get_object()
         if not (request.user.is_superadmin() or request.user.is_admin()):
             return Response({"error": "Réservé à l'administration."}, status=403)
+        from apps.grades.bareme import affichage_float
         storage = Bulletin.pdf_file.field.storage
         return Response([{
             "id": v.pk, "generated_at": v.generated_at, "replaced_at": v.replaced_at,
             "generated_by": v.generated_by.get_full_name() if v.generated_by else None,
             "replaced_by": v.replaced_by.get_full_name() if v.replaced_by else None,
-            "average": v.average, "pdf_url": storage.url(v.pdf_name) if storage.exists(v.pdf_name) else None,
+            # Moyenne dans le barème où cette version a été imprimée (enregistrée sur 20 ;
+            # version antérieure au barème configurable : sur 20).
+            "average": (float(v.moyenne_imprimee) if v.bareme and v.moyenne_imprimee is not None
+                        else affichage_float(v.average, 20)), "bareme": v.bareme or 20,
+            "pdf_url": storage.url(v.pdf_name) if storage.exists(v.pdf_name) else None,
         } for v in bulletin.versions.select_related("generated_by", "replaced_by")])
 
     @action(detail=False, methods=["post"], url_path="preview")
@@ -551,14 +556,36 @@ class ConfigurationBulletinsView(APIView):
             verrous[t] = raison or None
         return verrous
 
+    @staticmethod
+    def _baremes(annee):
+        """Barème actif par cycle, classes concernées, et bulletins dont le PDF n'est plus
+        dans le barème actif (à régénérer, jamais remplacés automatiquement)."""
+        from apps.classes.models import Class
+        from apps.grades.bareme import CYCLES_BAREME_10, REFERENCE
+        config = ConfigurationBulletins.objects.filter(school_year=annee).first()
+        sortie = {}
+        for cycle in ("maternelle", "primaire", "college", "lycee"):
+            classes = list(Class.objects.filter(school_year=annee, level__cycle=cycle)
+                           .order_by("level__order", "name").values_list("name", flat=True))
+            sortie[cycle] = {
+                "bareme": getattr(config, f"bareme_{cycle}", REFERENCE) if config and cycle in CYCLES_BAREME_10 else REFERENCE,
+                "modifiable": cycle in CYCLES_BAREME_10, "classes": classes,
+            }
+        a_regenerer = sum(1 for b in Bulletin.objects.filter(school_year=annee).exclude(pdf_file="")
+                          .select_related("student", "school_year") if b.bareme_perime)
+        return sortie, a_regenerer
+
     def get(self, request):
         from .models import configuration_de
         annee = self._annee(request, request.query_params.get("school_year"))
         if annee is None:
             return Response({"error": "Année scolaire introuvable dans cette académie."}, status=404)
         valeurs, enregistree = configuration_de(annee)
+        baremes, a_regenerer = self._baremes(annee)
         return Response({"school_year": annee.pk, "school_year_name": annee.name, "trimestres": valeurs,
-                         "enregistree": enregistree, "verrous": self._verrous(annee, valeurs)})
+                         "school_name": annee.school.name if annee.school_id else None,
+                         "enregistree": enregistree, "verrous": self._verrous(annee, valeurs),
+                         "baremes": baremes, "bulletins_a_regenerer": a_regenerer})
 
     def put(self, request):
         from django.db import transaction
@@ -569,8 +596,12 @@ class ConfigurationBulletinsView(APIView):
         annee = self._annee(request, request.data.get("school_year"))
         if annee is None:
             return Response({"error": "Année scolaire introuvable dans cette académie."}, status=404)
+        avant_tri, _ = configuration_de(annee)
         nouveau = {}
         for t in ("T1", "T2", "T3"):
+            if t not in request.data:            # barème seul : trimestres inchangés
+                nouveau[t] = avant_tri[t]
+                continue
             try:
                 n = int(request.data.get(t))
             except (TypeError, ValueError):
@@ -578,6 +609,21 @@ class ConfigurationBulletinsView(APIView):
             if n not in (1, 2):
                 return Response({t: "1 ou 2 bulletins."}, status=400)
             nouveau[t] = n
+        # Barème : 20 ou 10, et 10 seulement pour la maternelle et le primaire.
+        from apps.grades.bareme import bareme_autorise
+        baremes_demandes = request.data.get("baremes") or {}
+        if not isinstance(baremes_demandes, dict):
+            return Response({"baremes": "Format attendu : {\"maternelle\": 20|10, \"primaire\": 20|10}."}, status=400)
+        for cycle, valeur in baremes_demandes.items():
+            try:
+                valeur = int(valeur)
+            except (TypeError, ValueError):
+                return Response({"baremes": {cycle: "Barème sur 20 ou sur 10."}}, status=400)
+            if valeur not in (10, 20) or not bareme_autorise(cycle, valeur):
+                return Response({"baremes": {cycle: "Ce niveau est obligatoirement noté sur 20 : le barème sur 10 "
+                                                    "n'est possible que pour la maternelle et le primaire."}}, status=400)
+            if cycle not in ("maternelle", "primaire") and valeur != 20:
+                return Response({"baremes": {cycle: "Barème inconnu."}}, status=400)
         with transaction.atomic():
             avant, _ = configuration_de(annee)
             verrous = self._verrous(annee, avant)
@@ -591,12 +637,23 @@ class ConfigurationBulletinsView(APIView):
                 config.historique = list(config.historique or []) + [{
                     "le": timezone.now().isoformat(), "par": user.get_full_name() or user.email,
                     "avant": config.comme_dict(), "apres": nouveau}]
+            nouveaux_baremes = {**config.baremes(), **{c: int(v) for c, v in baremes_demandes.items()
+                                                       if c in ("maternelle", "primaire")}}
+            if nouveaux_baremes != config.baremes():
+                config.historique = list(config.historique or []) + [{
+                    "le": timezone.now().isoformat(), "par": user.get_full_name() or user.email,
+                    "bareme_avant": config.baremes(), "bareme_apres": nouveaux_baremes}]
+                config.bareme_maternelle = nouveaux_baremes["maternelle"]
+                config.bareme_primaire = nouveaux_baremes["primaire"]
             config.t1, config.t2, config.t3 = nouveau["T1"], nouveau["T2"], nouveau["T3"]
             config.modifie_par = user
             config.save()
-        logger.info("Configuration des bulletins %s (%s) : %s par %s", annee.pk, annee.name, nouveau, user.pk)
+        logger.info("Configuration des bulletins %s (%s) : %s, barèmes %s par %s", annee.pk, annee.name, nouveau,
+                    config.baremes(), user.pk)
+        baremes, a_regenerer = self._baremes(annee)
         return Response({"school_year": annee.pk, "trimestres": config.comme_dict(), "enregistree": True,
-                         "verrous": self._verrous(annee, nouveau), "historique": config.historique[-10:]})
+                         "verrous": self._verrous(annee, nouveau), "historique": config.historique[-10:],
+                         "baremes": baremes, "bulletins_a_regenerer": a_regenerer})
 
 
 class _ScopeHttpError(Exception):

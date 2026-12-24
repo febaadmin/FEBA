@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { estErreurChargementModule, rechargerUneFois, signalerPuisRecharger } from "./versionPerimee";
+import { estErreurChargementModule, oublierSignalements, rechargerUneFois, signalerErreurInterface, signalerPuisRecharger } from "./versionPerimee";
 
 describe("versionPerimee", () => {
-  beforeEach(() => sessionStorage.clear());
+  beforeEach(() => { sessionStorage.clear(); oublierSignalements(); });
 
   it("reconnaît les erreurs de module introuvable des navigateurs", () => {
     expect(estErreurChargementModule(new TypeError("Failed to fetch dynamically imported module: https://x/assets/index-CnWUVqyn.js"))).toBe(true);
@@ -44,5 +44,26 @@ describe("versionPerimee", () => {
     const recharger = vi.fn();
     await signalerPuisRecharger(new Error("ChunkLoadError"), { envoyer: () => Promise.reject(new Error("réseau")), recharger, delaiMax: 5000 });
     expect(recharger).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ERR-016F73 : signalement d'une erreur d'affichage", () => {
+  beforeEach(() => oublierSignalements());
+
+  it("n'envoie qu'une fois par minute la même erreur sur la même page (pas de boucle de réessais)", async () => {
+    const envoyer = vi.fn(() => Promise.resolve());
+    const e = new TypeError("x is undefined");
+    await signalerErreurInterface("rendu", e, envoyer, 1000);
+    await signalerErreurInterface("rendu", e, envoyer, 2000);
+    await signalerErreurInterface("rendu", e, envoyer, 30000);
+    expect(envoyer).toHaveBeenCalledTimes(1);
+    await signalerErreurInterface("rendu", e, envoyer, 62000);          // après une minute : nouvelle occurrence
+    await signalerErreurInterface("rendu", new Error("autre"), envoyer, 62001);   // autre erreur : envoyée
+    expect(envoyer).toHaveBeenCalledTimes(3);
+  });
+
+  it("un échec d'envoi ne lève jamais d'erreur (pas d'erreur sur l'erreur)", async () => {
+    const envoyer = vi.fn(() => Promise.reject(new Error("réseau")));
+    await expect(signalerErreurInterface("rendu", new Error("y"), envoyer, 1)).resolves.toBeUndefined();
   });
 });

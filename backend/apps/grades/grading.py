@@ -12,10 +12,11 @@ B. COEFFICIENT D'UNE MATIÈRE (`Subject.coefficient`)
    Inchangé : il pondère les MATIÈRES entre elles dans la moyenne générale
    (Mathématiques coeff 4 vs Arts coeff 1). Il n'a rien à voir avec (A).
 
-ÉCHELLE UNIQUE (déc. 2026) : toutes les notes et toutes les moyennes de FEBA sont
-sur 20, pour tous les niveaux (la Garderie, la Maternelle et le Primaire étaient
-AFFICHÉS sur 10 depuis la V8 ; les valeurs, elles, ont toujours été saisies et
-enregistrées sur 20). Les formules de moyenne sont dans apps.grades.moteur.
+BARÈME (déc. 2026) : 20 par défaut pour tous les niveaux ; 10 seulement sur choix
+volontaire de l'administration, pour la maternelle et le primaire (voir
+apps.grades.bareme). Les valeurs sont toujours enregistrées et calculées sur 20 ;
+le barème ne change que la restitution. L'ancienne règle automatique « primaire sur
+10 » (V8) est supprimée. Les formules de moyenne sont dans apps.grades.moteur.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -57,23 +58,20 @@ def subject_average(values, max_values=None):
     return sum(notes) / Decimal(len(notes))
 
 
-def get_grading_scale(level=None):
+def get_grading_scale(level=None, school_year=None):
     """
-    Échelle d'affichage d'un niveau : toujours 20 (déc. 2026).
-
-    Conservée pour les appelants existants (bulletins PDF, documents, centre
-    d'analyse) : plus aucun niveau n'est affiché sur 10.
+    Barème d'affichage d'un niveau pour une année : celui configuré par l'académie
+    (apps.grades.bareme), 20 par défaut. Sans année, 20 : aucun niveau n'est sur 10
+    automatiquement.
     """
-    return REFERENCE_SCALE
+    from .bareme import bareme_cycle
+    return Decimal(bareme_cycle(school_year, getattr(level, "cycle", None)))
 
 
 def convert_average_for_scale(value, scale=REFERENCE_SCALE):
-    """Moyenne sur 20 arrondie au centième pour l'affichage (échelle unique : 20)."""
-    if value is None:
-        return None
-    target = Decimal(str(scale or REFERENCE_SCALE))
-    converted = Decimal(str(value)) * target / REFERENCE_SCALE
-    return converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    """Valeur sur 20 → barème d'affichage, au centième (délègue à apps.grades.bareme)."""
+    from .bareme import vers_affichage
+    return vers_affichage(value, int(Decimal(str(scale or REFERENCE_SCALE))))
 
 
 def format_average(value, scale=REFERENCE_SCALE):

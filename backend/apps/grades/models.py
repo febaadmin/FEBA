@@ -158,6 +158,10 @@ class Grade(models.Model):
         max_digits=4, decimal_places=2,
         validators=[MinValueValidator(0), MaxValueValidator(20)],
     )
+    # Barème dans lequel la note a été SAISIE (10 ou 20). `value` est toujours la valeur
+    # de référence sur 20 (8/10 saisi → value 16, bareme_saisie 10). Les notes
+    # antérieures à décembre 2026 ont toutes été saisies sur 20.
+    bareme_saisie = models.PositiveSmallIntegerField(default=20, choices=[(20, "Sur 20"), (10, "Sur 10")])
     note_type = models.CharField(max_length=20, choices=NOTE_TYPE_CHOICES, default='devoir')
     # V8 — POIDS DE L'ÉVALUATION : toujours 1. Toutes les évaluations d'une
     # matière pèsent pareil (un examen ne compte pas plus qu'une
@@ -189,6 +193,7 @@ class Grade(models.Model):
             # Échelle unique : une note est TOUJOURS entre 0 et 20, garanti par la base
             # (les validateurs du champ ne s'appliquent ni à bulk_create ni à update()).
             models.CheckConstraint(condition=models.Q(value__gte=0, value__lte=20), name='grade_valeur_0_a_20'),
+            models.CheckConstraint(condition=models.Q(bareme_saisie__in=(10, 20)), name='grade_bareme_saisie_10_ou_20'),
         ]
         indexes = [models.Index(fields=['student', 'school_year', 'period', 'bulletin'], name='grade_eleve_periode_bulletin')]
 
@@ -515,6 +520,9 @@ class Grade(models.Model):
             'fr_average': arrondi(exact['fr']),
             'en_average': arrondi(exact['en']),
             'bilingual_average': arrondi(exact['bi']),
+            # Valeurs exactes : la conversion d'affichage (barème sur 10) part d'elles,
+            # jamais de la valeur déjà arrondie sur 20 (pas de double arrondi).
+            '_exactes': {'fr_average': exact['fr'], 'en_average': exact['en'], 'bilingual_average': exact['bi']},
             'fr_subjects': list(fr.values()),
             'en_subjects': list(en.values()),
             'has_fr_subjects': bool(fr),
@@ -532,6 +540,8 @@ class Grade(models.Model):
             'fr_average': annuels['fr'].arrondie,
             'en_average': annuels['en'].arrondie,
             'bilingual_average': annuels['bi'].arrondie,
+            '_exactes': {'fr_average': annuels['fr'].valeur, 'en_average': annuels['en'].valeur,
+                         'bilingual_average': annuels['bi'].valeur},
             'statut': annuels['bi'].statut,
             'formula': 'Bilingue Annuelle = Moyenne des moyennes bilingues trimestrielles',
         }
@@ -564,12 +574,13 @@ class Grade(models.Model):
 
         fr_list, en_list, bi_list, gen_list = [], [], [], []
         for s in students:
+            # Valeurs EXACTES (le minimum et le maximum sont arrondis ensuite, une fois).
             if period == 'annual':
-                data = cls.get_annual_bilingual(s, school_year)['annual']
-                gen = cls.calculate_annual_average(s, school_year)
+                data = cls.get_annual_bilingual(s, school_year)['annual']['_exactes']
+                gen = cls.resultat_annuel(s, school_year).valeur
             else:
-                data = cls.calculate_bilingual_averages(s, school_year, period, bulletin=bulletin)
-                gen = cls.calculate_average(s, school_year, period, bulletin=bulletin)
+                data = cls.calculate_bilingual_averages(s, school_year, period, bulletin=bulletin)['_exactes']
+                gen = cls.moyenne_exacte(s, school_year, period, bulletin=bulletin)
             if data['fr_average'] is not None:
                 fr_list.append(data['fr_average'])
             if data['en_average'] is not None:
@@ -587,13 +598,13 @@ class Grade(models.Model):
         bi_min, bi_max = _min_max(bi_list)
         gen_min, gen_max = _min_max(gen_list)
 
+        exactes = {'fr_min': fr_min, 'fr_max': fr_max, 'en_min': en_min, 'en_max': en_max,
+                   'bi_min': bi_min, 'bi_max': bi_max, 'general_min': gen_min, 'general_max': gen_max}
         return {
             'students_count': len(students),
             'graded_count': len(gen_list),
-            'fr_min': fr_min, 'fr_max': fr_max,
-            'en_min': en_min, 'en_max': en_max,
-            'bi_min': bi_min, 'bi_max': bi_max,
-            'general_min': gen_min, 'general_max': gen_max,
+            **{k: arrondi(v) for k, v in exactes.items()},
+            '_exactes': exactes,
         }
 
 

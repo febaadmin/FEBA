@@ -365,6 +365,33 @@ class BoiteMailTests(TestCase):
         self.assertEqual(c.get("/api/boite-mail/messages/", {"dossier": "spam"}).status_code, 400)
         self.assertEqual(c.get("/api/boite-mail/etat/").data["non_lus"]["reception"], 28)
 
+    def test_err_666a12_commande_imap_refusee_apres_connexion(self):
+        """ERR-666A12 : imaplib.IMAP4.error levée PENDANT l'action (connexion coupée,
+        commande refusée) donnait une erreur 500. Attendu : 503 explicite, copie locale
+        intacte, aucun incident technique, et l'action réussit au nouvel essai."""
+        import imaplib
+        from apps.incidents.models import TechnicalIncident
+        FauxImap.deposer("INBOX", brut("A"))
+        synchroniser_tout()
+        m = MessageMail.objects.get()
+        c = self.cli(self.sa)
+
+        def coupe(self_):
+            raise imaplib.IMAP4.abort("socket error: EOF")
+        with mock.patch.object(FauxImap, "expunge", coupe):
+            r = c.post(f"/api/boite-mail/messages/{m.pk}/action/", {"action": "corbeille"}, format="json")
+        self.assertEqual(r.status_code, 503, r.data)
+        self.assertIn("fournisseur", r.data["detail"])
+        m.refresh_from_db()
+        self.assertEqual(m.dossier, "reception")
+        with mock.patch.object(FauxImap, "create", lambda self_, nom: ("NO", [b"refus"])):
+            r = c.post(f"/api/boite-mail/messages/{m.pk}/action/", {"action": "archiver"}, format="json")
+        self.assertEqual(r.status_code, 503, r.data)
+        self.assertEqual(TechnicalIncident.objects.count(), 0)
+        # Le fournisseur répond de nouveau : l'action aboutit (le message n'a pas été perdu).
+        self.assertEqual(c.post(f"/api/boite-mail/messages/{m.pk}/action/", {"action": "corbeille"},
+                                format="json").status_code, 200)
+
     @override_settings(MAILBOX_IMAP_PASSWORD="mauvais")
     def test_fournisseur_indisponible_message_clair_sans_secret(self):
         r = self.cli(self.sa).post("/api/boite-mail/synchroniser/")

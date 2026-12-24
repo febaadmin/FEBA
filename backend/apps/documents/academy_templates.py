@@ -1392,9 +1392,11 @@ def schooling_facts(student, school_year):
     facts["average_status"] = annuel.statut
     facts["missing_terms"] = list(annuel.manquants)
     if average is not None and klass is not None:
-        scale = get_grading_scale(klass.level)
+        # Barème configuré par l'académie pour ce cycle et cette année (20 par défaut) ;
+        # conversion unique de la valeur exacte (pas d'arrondi intermédiaire).
+        scale = get_grading_scale(klass.level, school_year)
         facts["scale"] = scale
-        facts["average_text"] = format_average(average, scale)
+        facts["average_text"] = format_average(annuel.valeur, scale)
         facts["mention"] = appreciation_for(
             average, 20, academy=student.school, cycle=cycle_of_class(klass),
         ) or ""

@@ -444,6 +444,8 @@ export const gradesAPI = {
   bulkSave: (d)          => api.post("/grades/bulk_save/", d),
   bulkCreate: (d)        => api.post("/grades/bulk-create/", d),
   allHistory: (p)        => api.get("/grades/all-history/", { params: p }),
+  // Barème de saisie et d'affichage de l'élève pour l'année : {"bareme": 10 | 20}.
+  bareme: (student, schoolYear) => api.get("/grades/bareme/", { params: { student, school_year: schoolYear } }),
 };
 
 export const attendanceAPI = {

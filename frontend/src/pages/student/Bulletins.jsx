@@ -6,6 +6,7 @@ import { Download, FileText, Award } from "lucide-react";
 import { motion } from "framer-motion";
 import { libellePeriodeBulletin } from "../../utils/bulletins";
 import { t } from "../../i18n";
+import { formatNote, niveauNote } from "../../utils/bareme";
 
 const PERIOD_LABELS = { T1: "Trimestre 1", T2: "Trimestre 2", T3: "Trimestre 3", annual: "Annuel" };
 
@@ -66,7 +67,7 @@ export default function StudentBulletins() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {bulletins.map((b, i) => {
             const avg = b.average != null ? parseFloat(b.average) : null;
-            const avgColor = avg === null ? "text-slate-400" : avg >= 14 ? "text-green-600" : avg >= 10 ? "text-amber-600" : "text-red-600";
+            const avgColor = avg === null ? "text-slate-400" : ({ bon: "text-green-600", moyen: "text-amber-600" }[niveauNote(avg, b.bareme)] || "text-red-600");
             const letterColor = LETTER_COLORS[b.letter] || "text-slate-600";
             return (
               <motion.div key={b.id}
@@ -85,7 +86,7 @@ export default function StudentBulletins() {
                     <div className="flex items-center gap-4 flex-wrap">
                       {avg !== null && (
                         <span className={`text-lg font-bold ${avgColor}`}>
-                          {avg.toFixed(2)}/20
+                          {formatNote(avg, b.bareme)}
                         </span>
                       )}
                       {b.letter && (

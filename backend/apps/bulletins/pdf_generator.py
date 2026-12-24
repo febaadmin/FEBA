@@ -33,7 +33,8 @@ from reportlab.platypus import (
 from django.core.files.base import ContentFile
 
 from apps.schools.branding import branding_for
-# Échelle unique sur 20 (déc. 2026) : plus aucun bulletin sur 10.
+# Barème du bulletin (déc. 2026) : 20 par défaut ; 10 seulement si l'académie l'a choisi
+# pour la maternelle ou le primaire (apps.grades.bareme). Une seule conversion, à l'affichage.
 from apps.grades.grading import (
     convert_average_for_scale, get_grading_scale, scale_label,
 )
@@ -41,6 +42,7 @@ from django.utils import timezone
 
 from apps.core.pdf_longtext import pdf_paragraph
 from apps.grades.models import Grade, get_letter_grade, get_appreciation
+from apps.grades.moteur import arrondi, moyenne, moyenne_ponderee
 from apps.bulletins.models import Bulletin
 
 logger = logging.getLogger('apps')
@@ -80,13 +82,14 @@ def _fmt(val):
     return f'{float(val):.2f}'
 
 
-def _student_scale(student):
-    """Barème d'AFFICHAGE du bulletin, déduit du niveau de l'élève."""
-    level = None
-    klass = getattr(student, 'current_class', None)
-    if klass is not None:
-        level = getattr(klass, 'level', None)
-    return get_grading_scale(level)
+def _student_scale(student, school_year=None):
+    """Barème d'AFFICHAGE du bulletin : celui configuré par l'académie pour le cycle de
+    la classe de l'élève CETTE année (20 par défaut ; 10 seulement sur choix volontaire,
+    maternelle ou primaire). Toutes les valeurs du bulletin — notes, moyennes de
+    matières, des parties, bilingue, générale, statistiques de classe, récapitulatifs —
+    passent par ce même barème : jamais de notes sur 20 avec des moyennes sur 10."""
+    from apps.grades.bareme import bareme_eleve
+    return Decimal(bareme_eleve(student, school_year))
 
 
 def _fmt_scale(val, scale):
@@ -312,15 +315,16 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
     from apps.bulletins.models import nombre_bulletins
     total_bulletins = nombre_bulletins(school_year, period) if period != 'annual' else 1
     recapitulatif = None
+    # Récapitulatif : valeurs EXACTES, arrondies une seule fois à l'impression.
     if period != 'annual' and total_bulletins > 1:
         res = Grade.resultat_trimestre(student, school_year, period)
-        recapitulatif = {'bulletins': Grade.moyennes_bulletins(student, school_year, period),
-                         'trimestre': res.arrondie, 'statut': res.statut}
+        recapitulatif = {'bulletins': Grade.moyennes_bulletins_exactes(student, school_year, period),
+                         'trimestre': res.valeur, 'statut': res.statut}
     elif period == 'annual':
         # Bulletin annuel : (T1 + T2 + T3) / 3, signalé PROVISOIRE s'il manque un trimestre.
         res = Grade.resultat_annuel(student, school_year)
-        recapitulatif = {'annuel': True, 'statut': res.statut, 'annee': res.arrondie,
-                         'trimestres': {t: Grade.calculate_average(student, school_year, t) for t in ('T1', 'T2', 'T3')}}
+        recapitulatif = {'annuel': True, 'statut': res.statut, 'annee': res.valeur,
+                         'trimestres': {t: Grade.moyenne_exacte(student, school_year, t) for t in ('T1', 'T2', 'T3')}}
 
     # Copie DE TRAVAIL du bulletin : rien n'est enregistré avant que le PDF
     # soit construit.
@@ -332,6 +336,10 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
     if comment is not UNCHANGED:
         draft.general_comment = comment
     draft.average = average
+    # Moyenne générale exacte (impression) et valeur imprimée dans le barème du bulletin.
+    draft.moyenne_exacte = Grade.moyenne_exacte(student, school_year, period,
+                                                bulletin=numero if period != 'annual' else None)
+    draft.moyenne_imprimee = convert_average_for_scale(draft.moyenne_exacte, _student_scale(student, school_year))
     from apps.grades.appreciations import cycle_of_class
 
     scope = {'academy': student.school, 'cycle': cycle_of_class(student_class), 'cache': {}}
@@ -422,11 +430,14 @@ def generate_bulletin(student, period, school_year, *, comment=UNCHANGED, par=No
                 # Version précédente conservée (fichier, date, auteur, moyenne).
                 BulletinVersion.objects.create(
                     bulletin=bulletin, pdf_name=old_name, generated_at=bulletin.generated_at,
-                    generated_by=bulletin.generated_by, average=bulletin.average,
+                    generated_by=bulletin.generated_by, average=bulletin.average, bareme=bulletin.bareme,
+                    moyenne_imprimee=bulletin.moyenne_imprimee,
                     general_comment=bulletin.general_comment, replaced_by=par)
             if comment is not UNCHANGED:
                 bulletin.general_comment = comment
             bulletin.average = draft.average
+            bulletin.bareme = int(_student_scale(student, school_year))
+            bulletin.moyenne_imprimee = draft.moyenne_imprimee
             bulletin.appreciation = draft.appreciation
             bulletin.rank_in_class = None
             bulletin.enrollment = enrollment
@@ -487,20 +498,23 @@ def _build_annual_subject_data(student, school_year):
         valid_avgs = []
         for t in ['T1', 'T2', 'T3']:
             t_data = Grade.get_subject_averages(student, school_year, t)
-            t_avg = t_data.get(sid, {}).get('average') if sid in t_data else None
+            # Moyenne EXACTE du trimestre (jamais la valeur déjà arrondie : pas de double arrondi).
+            t_avg = t_data[sid].get('moyenne_exacte') if sid in t_data else None
             if t_avg is not None:
-                trim_avgs[t] = float(t_avg)
+                trim_avgs[t] = Decimal(str(t_avg))
                 valid_avgs.append(Decimal(str(t_avg)))
             else:
                 trim_avgs[t] = None
-        annual_avg = (sum(valid_avgs) / Decimal(len(valid_avgs))) if valid_avgs else None
-        letter, meaning, stars = get_letter_grade(annual_avg)
+        annual_avg = moyenne(valid_avgs)
+        letter, meaning, stars = get_letter_grade(arrondi(annual_avg))
         result[sid] = {
             'subject_id':     sid,
             'subject_name':   subj.name,
             'coefficient':    subj.coefficient,
             'language':       subj.language,
-            'average':        round(annual_avg, 2) if annual_avg is not None else None,
+            # Arrondi au centième demi vers le haut, UNE fois (round() arrondissait 14,125 à 14,12).
+            'average':        arrondi(annual_avg),
+            'moyenne_exacte': annual_avg,
             'letter':         letter,
             'meaning':        meaning,
             'trimester_avgs': trim_avgs,
@@ -587,14 +601,22 @@ def _add_student_info(story, student, period, school_year, palette):
 
 # ─── Tableaux de résultats FR / EN (BUG N°1) ─────────────────────────────────
 
+def _exacte(info):
+    """Moyenne exacte d'une entrée matière (à défaut, sa moyenne arrondie)."""
+    v = info.get('moyenne_exacte', info.get('average'))
+    return None if v is None else Decimal(str(v))
+
+
+def _ex(donnees, cle):
+    """Valeur exacte d'une moyenne (`_exactes`) — sinon la valeur fournie."""
+    return (donnees.get('_exactes') or {}).get(cle, donnees.get(cle))
+
+
 def _weighted_section_average(rows):
-    """Moyenne pondérée (coefficients matières) d'une liste d'entrées matières."""
-    graded = [r for r in rows if r['average'] is not None]
-    if not graded:
-        return None
-    total_w = sum(Decimal(str(r['average'])) * Decimal(r['coefficient']) for r in graded)
-    total_c = sum(Decimal(r['coefficient']) for r in graded)
-    return round(total_w / total_c, 2) if total_c else None
+    """Moyenne pondérée EXACTE (coefficients matières) d'une liste d'entrées matières :
+    calculée sur les moyennes exactes, arrondie une seule fois à l'affichage."""
+    graded = [(_exacte(r), r['coefficient']) for r in rows if _exacte(r) is not None]
+    return moyenne_ponderee(graded) if graded else None
 
 
 def _subject_rows_trimester(entries, scale=20):
@@ -605,6 +627,7 @@ def _subject_rows_trimester(entries, scale=20):
     for info in entries:
         notes = info.get('notes') or []
         avg = info['average']
+        exacte = _exacte(info)
         if notes:
             # V8 : le DÉTAIL des notes suit le barème du bulletin. Sur un
             # bulletin sur 10, imprimer « E:17.5 » à côté de « 8.26/10 » était
@@ -620,14 +643,14 @@ def _subject_rows_trimester(entries, scale=20):
         # V8 : la moyenne pondérée s'exprime dans le MÊME barème que la colonne
         # « Moy. » affichée (sinon on lisait « 6.00/10 » en face de « 48.00 »,
         # calculé sur l'échelle interne /20 — incohérent pour le lecteur).
-        weighted = (float(convert_average_for_scale(avg, scale)) * info['coefficient']
-                    if avg is not None else None)
+        weighted = (float(convert_average_for_scale(exacte, scale)) * info['coefficient']
+                    if exacte is not None else None)
         letter, _, _ = get_letter_grade(avg)
         rows.append([
             C(info['subject_name'], bold=True),
             str(info['coefficient']),
             C(details, align='CENTER', size=7.5),
-            _fmt_scale_denom(avg, scale),
+            _fmt_scale_denom(exacte, scale),
             f'{weighted:.2f}' if weighted is not None else '-',
             letter or '-',
             C(_appreciation(avg), align='CENTER'),
@@ -648,7 +671,7 @@ def _subject_rows_annual(entries, scale=20):
             _fmt_scale(t_avgs.get('T1'), scale),
             _fmt_scale(t_avgs.get('T2'), scale),
             _fmt_scale(t_avgs.get('T3'), scale),
-            _fmt_scale_denom(avg, scale),
+            _fmt_scale_denom(_exacte(info), scale),
             letter or '-',
             C(_appreciation(avg), align='CENTER'),
         ])
@@ -688,7 +711,7 @@ def _add_language_section(story, title, entries, period, head_color, zebra_color
         rows = _subject_rows_trimester(entries, scale)
 
     section_avg = _weighted_section_average(entries)
-    letter, _, _ = get_letter_grade(section_avg)
+    letter, _, _ = get_letter_grade(arrondi(section_avg))
     total_label = C('MOYENNE DE LA PARTIE', bold=True)
     total_row = ([total_label, '', '', '', '',
                   _fmt_scale_denom(section_avg, scale), letter or '-',
@@ -758,12 +781,14 @@ def _add_stats_section(story, bilingual_data, class_stats, average, bulletin, pe
                    fontSize=11 * h, leading=13 * h, fontName='Helvetica-Bold', textColor=palette.primary,
                    spaceBefore=4 * max(sp, 0.5), spaceAfter=4 * max(sp, 0.5)))
 
-    fr_avg = bilingual_data.get('fr_average')
-    en_avg = bilingual_data.get('en_average')
-    bi_avg = bilingual_data.get('bilingual_average')
-    fr_letter, _, _ = get_letter_grade(fr_avg)
-    en_letter, _, _ = get_letter_grade(en_avg)
-    bi_letter, _, _ = get_letter_grade(bi_avg)
+    # Lettres : valeurs arrondies sur 20 ; montants imprimés : valeurs EXACTES converties
+    # une seule fois dans le barème du bulletin (aucun double arrondi).
+    fr_letter, _, _ = get_letter_grade(bilingual_data.get('fr_average'))
+    en_letter, _, _ = get_letter_grade(bilingual_data.get('en_average'))
+    bi_letter, _, _ = get_letter_grade(bilingual_data.get('bilingual_average'))
+    fr_avg = _ex(bilingual_data, 'fr_average')
+    en_avg = _ex(bilingual_data, 'en_average')
+    bi_avg = _ex(bilingual_data, 'bilingual_average')
 
     def hc(t, align='CENTER'):
         return C(t, align=align, bold=True, size=8, color=colors.white)
@@ -790,20 +815,20 @@ def _add_stats_section(story, bilingual_data, class_stats, average, bulletin, pe
     if montrer_fr:
         fonds.append((len(rows), palette.light))
         rows.append([C('Moyenne Française / French Average'),
-                     _fmt_scale_denom(fr_avg, scale), _fmt_scale(class_stats.get('fr_min'), scale),
-                     _fmt_scale(class_stats.get('fr_max'), scale), fr_letter or '-'])
+                     _fmt_scale_denom(fr_avg, scale), _fmt_scale(_ex(class_stats, 'fr_min'), scale),
+                     _fmt_scale(_ex(class_stats, 'fr_max'), scale), fr_letter or '-'])
     if montrer_en:
         fonds.append((len(rows), EN_BG))
         rows.append([C('Moyenne Anglaise / English Average'),
-                     _fmt_scale_denom(en_avg, scale), _fmt_scale(class_stats.get('en_min'), scale),
-                     _fmt_scale(class_stats.get('en_max'), scale), en_letter or '-'])
+                     _fmt_scale_denom(en_avg, scale), _fmt_scale(_ex(class_stats, 'en_min'), scale),
+                     _fmt_scale(_ex(class_stats, 'en_max'), scale), en_letter or '-'])
     ligne_bi = None
     if montrer_bi:
         ligne_bi = len(rows)
         fonds.append((ligne_bi, colors.HexColor('#FFF3CD')))
         rows.append([C('Moyenne Bilingue / Bilingual Average ★', bold=True),
-                     _fmt_scale_denom(bi_avg, scale), _fmt_scale(class_stats.get('bi_min'), scale),
-                     _fmt_scale(class_stats.get('bi_max'), scale), bi_letter or '-'])
+                     _fmt_scale_denom(bi_avg, scale), _fmt_scale(_ex(class_stats, 'bi_min'), scale),
+                     _fmt_scale(_ex(class_stats, 'bi_max'), scale), bi_letter or '-'])
 
     tbl = Table(rows, colWidths=[6.9 * cm, 2.9 * cm, 3.2 * cm, 3.2 * cm, 2.3 * cm])
     style = [
@@ -838,7 +863,8 @@ def _add_stats_section(story, bilingual_data, class_stats, average, bulletin, pe
     letter, _, _ = get_letter_grade(average)
     summary_data = [[
         C('Moyenne Générale', align='CENTER', bold=True, size=9),
-        C(_fmt_scale_denom(average, scale), align='CENTER', bold=True, size=9,
+        C(_fmt_scale_denom(getattr(bulletin, 'moyenne_exacte', None) if getattr(bulletin, 'moyenne_exacte', None) is not None
+                           else average, scale), align='CENTER', bold=True, size=9,
           color=palette.primary),
         C('Lettre', align='CENTER', bold=True, size=9),
         C(f'{letter or "-"}', align='CENTER', bold=True, size=9),
@@ -944,8 +970,8 @@ def _render_standard_once(buffer, student, period, school_year, subject_data,
         title='Bulletin de notes', author=palette.brand.display_name,
     )
     story = []
-    # Échelle du bulletin : 20 pour tous les niveaux.
-    scale = _student_scale(student)
+    # Barème du bulletin (configuré par l'académie pour l'année ; 20 par défaut).
+    scale = _student_scale(student, school_year)
 
     _add_header(story, student, period, school_year, palette,
                 'BULLETIN DE NOTES / PROGRESS REPORT')
@@ -1056,7 +1082,7 @@ def _render_maternelle_once(buffer, student, period, school_year, subject_data,
     # référence chiffrée du document dans une échelle qui n'est pas la sienne.
     story.append(P('Grading key / Clé de notation :', fontSize=9,
                    fontName='Helvetica-Bold', textColor=palette.primary, spaceAfter=2))
-    key_data = [_grading_key_cells(_student_scale(student))]
+    key_data = [_grading_key_cells(_student_scale(student, school_year))]
     key_tbl = Table(key_data, colWidths=[18.5 / 13 * cm] * 13)
     key_tbl.setStyle(TableStyle([
         ('FONTSIZE', (0, 0), (-1, -1), 6),

@@ -28,24 +28,25 @@ export function normalizeGradeInput(raw) {
 }
 
 /**
- * Vrai si la saisie EST une note valide sur 20 : nombre de 0 à 20, deux décimales au
- * plus (virgule ou point). La saisie est jugée TELLE QUE TAPÉE (déc. 2026) : « -2 »
- * était auparavant accepté comme 2 (le signe était retiré), « 1o » comme 1 ; une note
- * négative ou mal tapée est désormais refusée, jamais corrigée en silence.
+ * Vrai si la saisie EST une note valide dans le barème (20 par défaut, 10 si l'académie
+ * l'a choisi pour la maternelle ou le primaire) : nombre de 0 au barème, deux décimales
+ * au plus (virgule ou point). La saisie est jugée TELLE QUE TAPÉE : « -2 », « 1o » ou
+ * « 17.555 » sont refusés, jamais corrigés en silence. Le serveur refait ce contrôle.
  */
-export function isValidGrade(raw) {
+export function isValidGrade(raw, bareme = 20) {
   if (raw == null) return false;
   const s = String(raw).trim().replace(",", ".");
   if (!/^\d{1,2}(\.\d{1,2})?$/.test(s)) return false;
   const n = Number(s);
-  return Number.isFinite(n) && n >= 0 && n <= 20;
+  const max = Number(bareme) === 10 ? 10 : 20;
+  return Number.isFinite(n) && n >= 0 && n <= max;
 }
 
 /**
  * Valeur numérique normalisée à envoyer au backend (chaîne « 10 », « 10.5 »),
- * ou null si invalide. On renvoie une chaîne : le backend (DecimalField)
- * la stocke telle quelle, sans imprécision flottante.
+ * ou null si invalide. La note est envoyée DANS LE BARÈME AFFICHÉ : le serveur la
+ * ramène lui-même sur 20 (une seule conversion, côté serveur).
  */
-export function gradePayloadValue(raw) {
-  return isValidGrade(raw) ? normalizeGradeInput(raw) : null;
+export function gradePayloadValue(raw, bareme = 20) {
+  return isValidGrade(raw, bareme) ? normalizeGradeInput(raw) : null;
 }

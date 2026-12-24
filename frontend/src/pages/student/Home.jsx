@@ -9,6 +9,7 @@ import { GraduationCap, FileText, Calendar, AlertCircle, Megaphone } from "lucid
 import { motion } from "framer-motion";
 import AnnouncementModal from "../../components/ui/AnnouncementModal";
 import { t } from "../../i18n";
+import { formatNote, lireBareme, niveauNote } from "../../utils/bareme";
 
 export default function StudentHome() {
   const [selectedAnn, setSelectedAnn] = useState(null);
@@ -27,6 +28,8 @@ export default function StudentHome() {
 
   const student = d?.student || {};
   const kpis = d?.kpis || {};
+  // Valeurs restituées par le serveur dans le barème actif de l'élève (20 par défaut).
+  const bareme = lireBareme(kpis);
 
   return (
     <div className="space-y-6">
@@ -37,7 +40,7 @@ export default function StudentHome() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard title={t("Moyenne générale")} icon={GraduationCap} color="primary"
-          value={kpis.average != null ? `${Number(kpis.average).toFixed(2)}/20` : "-"}
+          value={formatNote(kpis.average, bareme)}
           trend={kpis.progression != null && kpis.progression < 0 ? "down" : "up"}
           trendValue={
             kpis.progression != null
@@ -65,9 +68,9 @@ export default function StudentHome() {
             <p className="text-xs font-medium text-slate-500 mb-1">{label}</p>
             <p className={`text-xl font-bold ${
               value == null ? "text-slate-300"
-                : value >= 10 ? "text-success" : "text-danger"
+                : niveauNote(value, bareme) !== "faible" ? "text-success" : "text-danger"
             }`}>
-              {value != null ? `${Number(value).toFixed(2)}/20` : "-"}
+              {formatNote(value, bareme)}
             </p>
             {annuelle && <MentionProvisoire statut={kpis.average_status} manquants={kpis.average_missing_terms} className="mt-1" />}
           </div>
@@ -81,14 +84,14 @@ export default function StudentHome() {
         <div className="grid grid-cols-2 gap-4">
           <div className="card text-center py-4">
             <p className="text-xs font-medium text-slate-500 mb-1">{t("Moyenne Français")}</p>
-            <p className={`text-xl font-bold ${kpis.bilingual.fr_average == null ? "text-slate-300" : kpis.bilingual.fr_average >= 10 ? "text-success" : "text-danger"}`}>
-              {kpis.bilingual.fr_average != null ? `${Number(kpis.bilingual.fr_average).toFixed(2)}/20` : "Aucune note disponible"}
+            <p className={`text-xl font-bold ${kpis.bilingual.fr_average == null ? "text-slate-300" : niveauNote(kpis.bilingual.fr_average, bareme) !== "faible" ? "text-success" : "text-danger"}`}>
+              {formatNote(kpis.bilingual.fr_average, bareme, { vide: t("Aucune note disponible") })}
             </p>
           </div>
           <div className="card text-center py-4">
             <p className="text-xs font-medium text-slate-500 mb-1">{t("Moyenne Anglais")}</p>
-            <p className={`text-xl font-bold ${kpis.bilingual.en_average == null ? "text-slate-300" : kpis.bilingual.en_average >= 10 ? "text-success" : "text-danger"}`}>
-              {kpis.bilingual.en_average != null ? `${Number(kpis.bilingual.en_average).toFixed(2)}/20` : "Aucune note disponible"}
+            <p className={`text-xl font-bold ${kpis.bilingual.en_average == null ? "text-slate-300" : niveauNote(kpis.bilingual.en_average, bareme) !== "faible" ? "text-success" : "text-danger"}`}>
+              {formatNote(kpis.bilingual.en_average, bareme, { vide: t("Aucune note disponible") })}
             </p>
           </div>
         </div>
@@ -102,9 +105,9 @@ export default function StudentHome() {
               <div key={s.subject_id} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50">
                 <span className="text-sm text-slate-600 truncate pr-2">{s.subject_name}</span>
                 <span className={`text-sm font-semibold whitespace-nowrap ${
-                  s.average == null ? "text-slate-400" : s.average >= 10 ? "text-success" : "text-danger"
+                  s.average == null ? "text-slate-400" : niveauNote(s.average, bareme) !== "faible" ? "text-success" : "text-danger"
                 }`}>
-                  {s.average != null ? `${Number(s.average).toFixed(2)}/20` : "Aucune note"}
+                  {formatNote(s.average, bareme, { vide: t("Aucune note") })}
                 </span>
               </div>
             ))}
@@ -118,14 +121,14 @@ export default function StudentHome() {
             <h3 className="font-semibold text-slate-800 mb-4">{t("Dernières notes")}</h3>
             <div className="space-y-2">
               {d.recent_grades.map((g, i) => {
-                const color = g.value >= 14 ? "text-success" : g.value >= 10 ? "text-amber-600" : "text-danger";
+                const color = { bon: "text-success", moyen: "text-amber-600" }[niveauNote(g.value, g.bareme ?? bareme)] || "text-danger";
                 return (
                   <div key={i} className="flex items-center justify-between py-2 border-b border-slate-50 last:border-0">
                     <div>
                       <p className="text-sm font-medium text-slate-800">{g.subject}</p>
                       <p className="text-xs text-slate-400">{rattachementCourt(g.period, g.bulletin)} • Coeff: {g.coefficient}</p>
                     </div>
-                    <span className={`font-bold ${color}`}>{g.value}/20</span>
+                    <span className={`font-bold ${color}`}>{formatNote(g.value, g.bareme ?? bareme)}</span>
                   </div>
                 );
               })}

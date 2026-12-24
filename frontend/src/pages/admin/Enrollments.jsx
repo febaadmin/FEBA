@@ -33,6 +33,7 @@ import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import { useMoney } from "../../hooks/useMoney";
 
 import { ageText } from "../../utils/age";
+import { formatNote } from "../../utils/bareme";
 /* ── Promotion status labels ──────────────────────────────────────────────── */
 const PROMOTION_STATUSES = [
   { value: "normal",     label: "Passage normal",             icon: UserCheck, color: "text-emerald-600" },
@@ -678,7 +679,7 @@ export default function AdminEnrollments() {
                   </div>
                   {e.stats && (
                     <div className="mt-3 pt-3 border-t border-slate-200/70 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
-                      <div><p className="text-slate-400">{t("Moyenne")}</p><p className="font-semibold text-slate-800">{e.stats.grades_average != null ? `${e.stats.grades_average}/20` : "-"}</p></div>
+                      <div><p className="text-slate-400">{t("Moyenne")}</p><p className="font-semibold text-slate-800">{formatNote(e.stats.grades_average, e.stats.grades_bareme)}</p></div>
                       <div><p className="text-slate-400">{t("Notes")}</p><p className="font-semibold text-slate-800">{e.stats.grades_count}</p></div>
                       <div><p className="text-slate-400">{t("Absences")}</p><p className="font-semibold text-slate-800">{e.stats.absences}</p></div>
                       <div><p className="text-slate-400">{t("Retards")}</p><p className="font-semibold text-slate-800">{e.stats.lates}</p></div>

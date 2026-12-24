@@ -15,10 +15,11 @@ import DataTable from "../../components/ui/DataTable";
 import { TrendingUp, BookOpen, Globe } from "lucide-react";
 import DetailBulletins from "../../components/grades/DetailBulletins";
 import { t } from "../../i18n";
+import { formatNote, lireBareme, niveauNote } from "../../utils/bareme";
 import MentionProvisoire from "../../components/ui/MentionProvisoire";
 
 /* ── Carte moyenne ──────────────────────────────────────────────────────────── */
-function AvgCard({ label, value, icon: Icon, color }) {
+function AvgCard({ label, value, icon: Icon, color, bareme }) {
   const colors = {
     blue:   { bg: "bg-primary-50",   text: "text-primary",   badge: "bg-primary-100" },
     green:  { bg: "bg-green-50",  text: "text-green-600",  badge: "bg-green-100" },
@@ -27,14 +28,14 @@ function AvgCard({ label, value, icon: Icon, color }) {
   };
   const c = colors[color] || colors.blue;
   const num = value != null ? Number(value) : null;
-  const noteClr = num == null ? "" : num >= 14 ? "text-green-600" : num >= 10 ? "text-amber-600" : "text-red-500";
+  const noteClr = num == null ? "" : ({ bon: "text-green-600", moyen: "text-amber-600" }[niveauNote(num, bareme)] || "text-red-500");
   return (
     <div className={`${c.bg} rounded-2xl p-4 flex items-center gap-3`}>
       <div className={`${c.badge} p-2 rounded-xl`}><Icon className={`w-5 h-5 ${c.text}`} /></div>
       <div>
         <p className="text-xs font-medium text-slate-500">{label}</p>
         {num != null ? (
-          <p className={`text-2xl font-extrabold ${noteClr}`}>{num.toFixed(2)}/20</p>
+          <p className={`text-2xl font-extrabold ${noteClr}`}>{formatNote(num, bareme)}</p>
         ) : (
           <p className="text-sm font-medium text-slate-400 mt-1">{t("Aucune note")}</p>
         )}
@@ -77,10 +78,10 @@ function ChildAverages({ child, period, schoolYearId }) {
     <div>
       <p className="text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">{child.first_name} {child.last_name}</p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <AvgCard label={t("Moy. Générale")}  value={avg?.average}          icon={TrendingUp} color="blue"   />
-        <AvgCard label={t("Moy. Française")} value={bi?.fr_average}        icon={BookOpen}   color="green"  />
-        <AvgCard label={t("Moy. Anglaise")}  value={bi?.en_average}        icon={Globe}      color="amber"  />
-        <AvgCard label={t("Moy. Bilingue")}  value={bi?.bilingual_average} icon={TrendingUp} color="purple" />
+        <AvgCard label={t("Moy. Générale")}  value={avg?.average}          icon={TrendingUp} color="blue"   bareme={lireBareme(avg)} />
+        <AvgCard label={t("Moy. Française")} value={bi?.fr_average}        icon={BookOpen}   color="green"  bareme={lireBareme(bi, avg)} />
+        <AvgCard label={t("Moy. Anglaise")}  value={bi?.en_average}        icon={Globe}      color="amber"  bareme={lireBareme(bi, avg)} />
+        <AvgCard label={t("Moy. Bilingue")}  value={bi?.bilingual_average} icon={TrendingUp} color="purple" bareme={lireBareme(bi, avg)} />
       </div>
       <DetailBulletins bulletins={avg?.bulletins} className="mt-2" />
       <MentionProvisoire statut={avg?.statut} manquants={avg?.manquants} className="mt-1" />
@@ -119,12 +120,7 @@ export default function ParentGrades() {
 
   const grades = data?.data?.results || data?.data || [];
 
-  const noteColor = (v) => {
-    const n = parseFloat(v);
-    if (n >= 14) return "text-green-600 font-bold";
-    if (n >= 10) return "text-amber-600";
-    return "text-red-500";
-  };
+  const noteColor = (v, b) => ({ bon: "text-green-600 font-bold", moyen: "text-amber-600" })[niveauNote(v, b)] || "text-red-500";
 
   const PERIODS = [
     { value: "",       label: t("Toutes périodes") },
@@ -138,7 +134,7 @@ export default function ParentGrades() {
     { key: "student", label: t("Élève"),       accessor: "student_name" },
     { key: "subject", label: t("Matière"),     accessor: "subject_name" },
     { key: "period",  label: t("Période"),     render: r => <span className="whitespace-nowrap">{rattachementCourt(r.period, r.bulletin)}</span> },
-    { key: "value",   label: t("Note"),        render: r => <span className={noteColor(r.value)}>{r.value}/20</span> },
+    { key: "value",   label: t("Note"),        render: r => <span className={noteColor(r.value, r.bareme)}>{formatNote(r.value, r.bareme)}</span> },
     { key: "coeff",   label: t("Coeff"),       accessor: "subject_coefficient" },
     { key: "appr",    label: t("Appréciation"),accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
     { key: "comment", label: t("Commentaire"), render: r => r.comment || "-" },

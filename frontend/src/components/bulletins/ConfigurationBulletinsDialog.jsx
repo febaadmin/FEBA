@@ -7,6 +7,12 @@
  *   1 bulletin quand le bulletin 2 contient déjà des notes ou des documents :
  *   rien ne devient inaccessible. Ce verrou est affiché ici à l'avance.
  * - Aucune note ni aucun bulletin déjà produit n'est modifié par un changement.
+ *
+ * Barème des notes (déc. 2026) : 20 par défaut pour tous les niveaux. La maternelle et
+ * le primaire peuvent être passés sur 10 (choix volontaire) ; collège et lycée restent
+ * sur 20 (le serveur refuse le contraire). Les notes restent enregistrées sur 20 : le
+ * changement ne modifie aucune valeur, seulement la saisie et l'affichage. Les PDF
+ * déjà produits ne sont pas remplacés : ils sont signalés « à régénérer ».
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,6 +24,13 @@ import { useAcademyKey } from "../../hooks/useEntityContext";
 import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import { extractApiError } from "../../utils/errors";
 import { t } from "../../i18n";
+
+const CYCLES_BAREME = [
+  { code: "maternelle", label: "Maternelle" },
+  { code: "primaire", label: "Primaire" },
+  { code: "college", label: "Collège" },
+  { code: "lycee", label: "Lycée" },
+];
 
 const TRIMESTRES = [
   { code: "T1", label: "Trimestre 1" },
@@ -31,6 +44,7 @@ export default function ConfigurationBulletinsDialog({ open, onClose, initialYea
   const { isAllAcademies, activeAcademy } = useAcademy();
   const [yearId, setYearId] = useState(initialYearId ? String(initialYearId) : "");
   const [brouillon, setBrouillon] = useState({ cle: null, valeurs: null });
+  const [brouillonBaremes, setBrouillonBaremes] = useState({ cle: null, valeurs: null });
   const [message, setMessage] = useState({ type: "", texte: "" });
 
   const { data: yearsData } = useQuery({ queryKey: ["years"], queryFn: schoolsAPI.years, enabled: open });
@@ -46,14 +60,26 @@ export default function ConfigurationBulletinsDialog({ open, onClose, initialYea
   });
   const config = configQuery.data;
   const valeurs = (brouillon.cle === annee && brouillon.valeurs) || config?.trimestres || null;
-  const modifie = Boolean(config && valeurs && TRIMESTRES.some(({ code }) => valeurs[code] !== config.trimestres[code]));
+  const baremesServeur = config?.baremes || null;
+  const baremes = (brouillonBaremes.cle === annee && brouillonBaremes.valeurs)
+    || (baremesServeur && Object.fromEntries(Object.entries(baremesServeur).map(([c, v]) => [c, v.bareme]))) || null;
+  const baremeModifie = Boolean(baremesServeur && baremes
+    && ["maternelle", "primaire"].some((c) => baremes[c] !== baremesServeur[c]?.bareme));
+  const modifie = baremeModifie
+    || Boolean(config && valeurs && TRIMESTRES.some(({ code }) => valeurs[code] !== config.trimestres[code]));
 
   const enregistrer = useMutation({
-    mutationFn: () => bulletinsAPI.setConfiguration({ school_year: annee, ...valeurs }),
+    mutationFn: () => bulletinsAPI.setConfiguration({
+      school_year: annee, ...valeurs,
+      ...(baremes ? { baremes: { maternelle: baremes.maternelle, primaire: baremes.primaire } } : {}),
+    }),
     onSuccess: (res) => {
       qc.setQueryData(["bulletins-configuration", academyKey, annee], (p) => ({ ...(p || {}), ...res.data }));
       qc.invalidateQueries({ queryKey: ["bulletins-configuration"] });
+      // Barème modifié : toutes les notes et moyennes affichées sont relues au serveur.
+      if (baremeModifie) qc.invalidateQueries();
       setBrouillon({ cle: null, valeurs: null });
+      setBrouillonBaremes({ cle: null, valeurs: null });
       setMessage({ type: "ok", texte: t("Configuration enregistrée par le serveur.") });
     },
     onError: (e) => {
@@ -64,6 +90,11 @@ export default function ConfigurationBulletinsDialog({ open, onClose, initialYea
       setMessage({ type: "erreur", texte });
     },
   });
+
+  const choisirBareme = (cycle, b) => {
+    setMessage({ type: "", texte: "" });
+    setBrouillonBaremes({ cle: annee, valeurs: { ...(baremes || {}), [cycle]: b } });
+  };
 
   const choisir = (code, n) => {
     setMessage({ type: "", texte: "" });
@@ -126,6 +157,50 @@ export default function ConfigurationBulletinsDialog({ open, onClose, initialYea
                   );
                 })}
               </div>
+            )}
+            {baremes && baremesServeur && (
+              <section className="space-y-2" data-testid="cfg-bareme" aria-labelledby="cfg-bareme-titre">
+                <h3 id="cfg-bareme-titre" className="font-semibold text-slate-800 text-sm">{t("Barème des notes")}</h3>
+                <p className="text-sm text-slate-600">
+                  {t("Sur 20 par défaut pour tous les niveaux. La maternelle et le primaire peuvent être notés sur 10 : la saisie, les moyennes, les bulletins et les tableaux de bord de ces classes passent alors sur 10. Les notes restent enregistrées sur 20 : aucune valeur n'est modifiée, et revenir sur 20 rétablit l'affichage sur 20.")}
+                </p>
+                <div className="divide-y border rounded-xl">
+                  {CYCLES_BAREME.map(({ code, label }) => {
+                    const info = baremesServeur[code] || {};
+                    const modifiable = Boolean(info.modifiable);
+                    return (
+                      <fieldset key={code} className="p-3 flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
+                        <legend className="sr-only">{t(label)}</legend>
+                        <span className="font-medium text-slate-800 w-28 shrink-0">{t(label)}</span>
+                        {(modifiable ? [20, 10] : [20]).map((b) => (
+                          <label key={b} className="flex items-center gap-2 text-sm text-slate-700">
+                            <input type="radio" name={`cfg-bareme-${code}`} value={b} checked={(baremes[code] ?? 20) === b}
+                              disabled={!modifiable || enregistrer.isPending} onChange={() => choisirBareme(code, b)}
+                              data-testid={`cfg-bareme-${code}-${b}`} />
+                            {t("Sur {b}", { b })}
+                          </label>
+                        ))}
+                        {!modifiable && <span className="text-xs text-slate-500">{t("Obligatoirement sur 20")}</span>}
+                        <p className="basis-full text-xs text-slate-500 break-words" data-testid={`cfg-bareme-classes-${code}`}>
+                          {info.classes?.length
+                            ? t("Classes concernées : {liste}", { liste: info.classes.join(", ") })
+                            : t("Aucune classe de ce cycle cette année.")}
+                        </p>
+                      </fieldset>
+                    );
+                  })}
+                </div>
+                {baremeModifie && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2" data-testid="cfg-bareme-consequence">
+                    {t("Après enregistrement, les bulletins PDF déjà produits pour ces classes seront signalés « PDF à régénérer ». Ils ne sont jamais remplacés automatiquement, et chaque régénération conserve l'ancienne version.")}
+                  </p>
+                )}
+                {config?.bulletins_a_regenerer > 0 && (
+                  <p className="text-xs text-amber-800" data-testid="cfg-bulletins-a-regenerer">
+                    {t("{n} bulletin(s) PDF de cette année ne sont pas dans le barème actif : à régénérer.", { n: config.bulletins_a_regenerer })}
+                  </p>
+                )}
+              </section>
             )}
             {config && !config.enregistree && (
               <p className="text-xs text-slate-500">{t("Configuration par défaut de l'académie (pas encore enregistrée pour cette année).")}</p>

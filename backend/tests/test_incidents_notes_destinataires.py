@@ -127,6 +127,20 @@ class DestinatairesTests(BulkGradeFixture):
         self.assertIn(self.admin.id, ids)        # il peut écrire à l'administration
         self.assertNotIn(self.parent_u.id, ids)  # aucune classe : aucun parent
 
+    def test_err_5d12be_parent_et_eleve_sans_profil(self):
+        """Décembre 2026 : même défaut possible pour un parent ou un élève sans profil
+        (relation facultative absente) — l'administration reste joignable, jamais d'erreur 500."""
+        CustomUser.objects.create_user(username="par-sp", email="parent-sans-profil@test.bj", password="Pass1234!",
+                                       role="parent", first_name="P", last_name="S", school=self.school)
+        CustomUser.objects.create_user(username="ele-sp", email="eleve-sans-profil@test.bj", password="Pass1234!",
+                                       role="student", first_name="E", last_name="S", school=self.school)
+        for email in ("parent-sans-profil@test.bj", "eleve-sans-profil@test.bj"):
+            with self.subTest(email=email):
+                ids = self.ids(email)
+                self.assertIn(self.admin.id, ids)
+                self.assertNotIn(self.parent_u.id, ids)
+        self.assertFalse(TechnicalIncident.objects.exists())
+
     def test_enseignant_avec_profil(self):
         ids = self.ids("prof@test.bj")
         self.assertIn(self.parent_u.id, ids)

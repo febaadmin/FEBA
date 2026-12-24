@@ -6,6 +6,7 @@ import DataTable from "../../components/ui/DataTable";
 import { Download, FileText } from "lucide-react";
 import { libellePeriodeBulletin } from "../../utils/bulletins";
 import { t } from "../../i18n";
+import { formatNote } from "../../utils/bareme";
 
 import { ageColumn } from "../../utils/age";
 export default function ParentBulletins() {
@@ -31,7 +32,7 @@ export default function ParentBulletins() {
     { key: "period",  label: t("Période"), render: r => <span className="whitespace-nowrap">{libellePeriodeBulletin(r, bulletins)}</span> },
     { key: "year",    label: t("Année"), accessor: "school_year_name" },
     { key: "avg",     label: t("Moyenne"), render: r => r.average
-        ? <span className="font-bold text-primary">{parseFloat(r.average).toFixed(2)}/20</span>
+        ? <span className="font-bold text-primary">{formatNote(r.average, r.bareme)}</span>
         : "-" },
     { key: "appreciation", label: t("Appréciation"), accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
     { key: "pdf", label: t("PDF"), accessor: "pdf_url", sortable: false,

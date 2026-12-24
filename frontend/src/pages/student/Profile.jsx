@@ -9,6 +9,7 @@ import AvatarUpload from "../../components/ui/AvatarUpload";
 import { Save, Lock, Eye, EyeOff, BookOpen, AlertCircle, ClipboardList } from "lucide-react";
 import { extractApiError } from "../../utils/errors";
 import { t } from "../../i18n";
+import { formatNote } from "../../utils/bareme";
 import SmsPreferencesCard from "../../components/SmsPreferencesCard";
 
 export default function StudentProfile() {
@@ -96,7 +97,7 @@ export default function StudentProfile() {
             <ClipboardList className="w-6 h-6 mx-auto mb-2 text-blue-500" />
             <p className="text-2xl font-bold text-slate-800">{gradesData?.data?.count ?? grades.length}</p>
             <p className="text-xs text-slate-500 mt-0.5">{t("Notes cette année")}</p>
-            {avgGrade && <p className="text-sm font-semibold text-primary mt-1">{t("Moy.")} {avgGrade}/20</p>}
+            {avgGrade && <p className="text-sm font-semibold text-primary mt-1">{t("Moy.")} {formatNote(moyenne.average, moyenne.bareme)}</p>}
             {avgGrade && <MentionProvisoire statut={moyenne?.statut} manquants={moyenne?.manquants} />}
           </div>
           <div className="card text-center py-4">

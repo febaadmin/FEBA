@@ -19,6 +19,7 @@ import { BLEU, useAnimation } from "../../theme/graphiques";
 import DetailBulletins from "../../components/grades/DetailBulletins";
 import { t } from "../../i18n";
 import MentionProvisoire from "../../components/ui/MentionProvisoire";
+import { formatNote, lireBareme, niveauNote } from "../../utils/bareme";
 
 const NOTE_TYPE_BADGE = {
   devoir:        "bg-primary-50 text-primary",
@@ -96,12 +97,9 @@ export default function StudentGrades() {
     note:    parseFloat(s.average) || 0,
   }));
 
-  const nc = v => {
-    const n = parseFloat(v);
-    if (n >= 14) return "text-success font-bold";
-    if (n >= 10) return "text-amber-600 font-medium";
-    return "text-danger font-medium";
-  };
+  // Barème renvoyé par le serveur (20 par défaut) : valeurs déjà restituées dedans.
+  const bareme = lireBareme(avgAnnual?.data, avgT1?.data);
+  const nc = (v, b = bareme) => ({ bon: "text-success font-bold", moyen: "text-amber-600 font-medium" })[niveauNote(v, b)] || "text-danger font-medium";
 
   // Le numéro du bulletin n'est affiché que pour un trimestre qui en a deux.
 
@@ -117,7 +115,7 @@ export default function StudentGrades() {
         </span>
       ),
     },
-    { key: "value",   label: t("Note"),         render: r => <span className={nc(r.value)}>{r.value}/20</span> },
+    { key: "value",   label: t("Note"),         render: r => <span className={nc(r.value, r.bareme)}>{formatNote(r.value, r.bareme)}</span> },
     { key: "appr",    label: t("Appréciation"), accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
   ];
 
@@ -130,8 +128,8 @@ export default function StudentGrades() {
         {avgByPeriod.map(({ period: p, avg, bulletins: parBulletin, etat }) => (
           <div key={p} className="card text-center">
             <p className="text-xs font-medium text-slate-500 mb-1">{p}</p>
-            <p className={`text-2xl font-bold ${avg !== null ? (parseFloat(avg) >= 10 ? "text-success" : "text-danger") : "text-slate-300"}`}>
-              {avg !== null ? `${parseFloat(avg).toFixed(2)}/20` : "-"}
+            <p className={`text-2xl font-bold ${avg !== null ? (niveauNote(avg, bareme) !== "faible" ? "text-success" : "text-danger") : "text-slate-300"}`}>
+              {formatNote(avg, bareme)}
             </p>
             <DetailBulletins bulletins={parBulletin} className="mt-1" />
             <MentionProvisoire statut={etat?.statut} manquants={etat?.manquants} className="mt-1" />
@@ -159,7 +157,7 @@ export default function StudentGrades() {
               <PolarGrid stroke="#e2e8f0" />
               <PolarAngleAxis dataKey="subject" tick={{ fontSize: 10 }} />
               <Radar name="Moy. Matière" dataKey="note" stroke={BLEU} fill={BLEU} fillOpacity={0.2} strokeWidth={2} {...anim} />
-              <Tooltip formatter={v => [`${parseFloat(v).toFixed(2)}/20`, "Moy. Matière"]}
+              <Tooltip formatter={v => [formatNote(v, bareme), "Moy. Matière"]}
                 labelFormatter={(l, items) => items?.[0]?.payload?.nom || l} />
             </RadarChart>
           </ResponsiveContainer>

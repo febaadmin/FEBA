@@ -30,9 +30,22 @@ export function rechargerUneFois(maintenant = Date.now(), recharger = () => wind
  * Signalement côté serveur (best effort, sans donnée personnelle). Renvoie une promesse
  * toujours résolue (jamais d'erreur), pour pouvoir attendre l'envoi avant un rechargement.
  */
-export function signalerErreurInterface(type, erreur, envoyer = (d) => import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface(d))) {
+const DEJA_SIGNALES = new Map();
+const DELAI_DOUBLON_MS = 60000;
+
+/** Oublie les signalements mémorisés (tests). */
+export function oublierSignalements() { DEJA_SIGNALES.clear(); }
+
+export function signalerErreurInterface(type, erreur, envoyer = (d) => import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface(d)), maintenant = Date.now()) {
+  const donnees = { type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname };
+  // ERR-016F73 : la même erreur, re-déclenchée par « Réessayer » ou un nouveau rendu, ne part
+  // qu'une fois par minute (elle reste dans la console). L'incident garde son nombre réel
+  // d'occurrences distinctes sans être gonflé par une boucle de réessais.
+  const cle = `${donnees.type}|${donnees.route}|${donnees.message}`;
+  if (maintenant - (DEJA_SIGNALES.get(cle) ?? -Infinity) < DELAI_DOUBLON_MS) return Promise.resolve();
+  DEJA_SIGNALES.set(cle, maintenant);
   return Promise.resolve()
-    .then(() => envoyer({ type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname }))
+    .then(() => envoyer(donnees))
     .then(() => undefined, () => undefined);
 }
 

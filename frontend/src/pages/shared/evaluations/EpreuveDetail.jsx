@@ -162,7 +162,7 @@ export default function EpreuveDetail() {
             {lignesCopies.map((c) => (
               <li key={c.id}><Link to={`${base}/copies/${c.id}`} className="py-2 px-2 flex flex-wrap justify-between gap-2 text-sm hover:bg-slate-50 rounded-lg">
                 <span>{c.eleve} <span className="text-xs text-slate-500">({t("tentative {n}", { n: c.numero })})</span></span>
-                <span className="text-slate-700">{t(STATUTS_COPIE[c.statut])} - {c.note_echelle === null ? "-" : Number(c.note_echelle)} / {Number(e.note_max)}{c.a_transfert ? ` - ${t("Note transférée")}` : ""}</span>
+                <span className="text-slate-700">{t(STATUTS_COPIE[c.statut])} - {c.note_echelle === null ? "-" : Number(c.note_echelle)} / {Number(c.bareme ?? e.bareme ?? 20)}{c.a_transfert ? ` - ${t("Note transférée")}` : ""}</span>
               </Link></li>
             ))}
           </ul>

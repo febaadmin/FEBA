@@ -13,6 +13,16 @@ logger = logging.getLogger("apps")
 from apps.core.currency import DEFAULT_CURRENCY, Money, get_currency
 
 
+def _bareme_note(g):
+    from apps.grades.bareme import bareme_eleve
+    return bareme_eleve(g.student, g.school_year)
+
+
+def _af_note(g):
+    from apps.grades.bareme import affichage_float
+    return affichage_float(g.value, _bareme_note(g))
+
+
 def safe_float(val):
     try:
         return float(val) if val is not None else 0.0
@@ -249,7 +259,9 @@ class TeacherDashboardView(APIView):
                 {
                     "student": g.student.get_full_name(),
                     "subject": g.subject.name,
-                    "value": float(g.value),
+                    # Restituée dans le barème actif de l'élève (20 par défaut).
+                    "value": _af_note(g),
+                    "bareme": _bareme_note(g),
                     "period": g.period,
                     "bulletin": g.bulletin,
                     "date": str(g.graded_at or g.created_at.date()),
@@ -294,9 +306,13 @@ class ParentDashboardView(APIView):
             # est la moyenne annuelle (moyenne des trimestres notés).
             annuel = Grade.resultat_annuel(child, school_year) if school_year else None
             avg = annuel.arrondie if annuel else None
-            avg_t1 = Grade.calculate_average(child, school_year, "T1") if school_year else None
-            avg_t2 = Grade.calculate_average(child, school_year, "T2") if school_year else None
-            avg_t3 = Grade.calculate_average(child, school_year, "T3") if school_year else None
+            # Restitution dans le barème actif de l'enfant (calculs sur 20).
+            from apps.grades.bareme import affichage_float, bareme_eleve
+            bareme = bareme_eleve(child, school_year)
+            af = lambda v, b=bareme: affichage_float(v, b)  # noqa: E731
+            avg_t1 = Grade.moyenne_exacte(child, school_year, "T1") if school_year else None
+            avg_t2 = Grade.moyenne_exacte(child, school_year, "T2") if school_year else None
+            avg_t3 = Grade.moyenne_exacte(child, school_year, "T3") if school_year else None
             from apps.grades.appreciations import cycle_of_class
             from apps.grades.models import get_appreciation
 
@@ -316,16 +332,16 @@ class ParentDashboardView(APIView):
                         "subject_id": info["subject_id"],
                         "subject_name": info["subject_name"],
                         "language": info["language"],
-                        "average": safe_float(info["average"]) if info["average"] is not None else None,
+                        "average": af(info.get("moyenne_exacte", info["average"])),
                         "has_notes": info["has_notes"],
                     }
                     for info in subj_map.values()
                 ]
                 bi = Grade.get_annual_bilingual(child, school_year)["annual"]
                 bilingual = {
-                    "fr_average": safe_float(bi["fr_average"]) if bi["fr_average"] is not None else None,
-                    "en_average": safe_float(bi["en_average"]) if bi["en_average"] is not None else None,
-                    "bilingual_average": safe_float(bi["bilingual_average"]) if bi["bilingual_average"] is not None else None,
+                    "fr_average": af(bi["_exactes"]["fr_average"]),
+                    "en_average": af(bi["_exactes"]["en_average"]),
+                    "bilingual_average": af(bi["_exactes"]["bilingual_average"]),
                 }
             absent_qs = Attendance.objects.filter(student=child, status="absent")
             if school_year:
@@ -347,20 +363,21 @@ class ParentDashboardView(APIView):
                 "class_id": child.current_class.id if child.current_class else None,
                 "level": child.current_class.level.name if child.current_class and child.current_class.level else "-",
                 "school_year": child.school_year.name if child.school_year else "-",
-                "average": safe_float(avg) if avg is not None else None,
+                "average": af(annuel.valeur if annuel else None),
+                "bareme": bareme,
                 # (T1 + T2 + T3) / 3 : provisoire tant qu'un trimestre n'a pas de note.
                 "average_status": annuel.statut if annuel else "indisponible",
                 "average_missing_terms": list(annuel.manquants) if annuel else [],
-                "average_t1": safe_float(avg_t1) if avg_t1 is not None else None,
-                "average_t2": safe_float(avg_t2) if avg_t2 is not None else None,
-                "average_t3": safe_float(avg_t3) if avg_t3 is not None else None,
+                "average_t1": af(avg_t1),
+                "average_t2": af(avg_t2),
+                "average_t3": af(avg_t3),
                 "subject_averages": subject_averages,
                 "bilingual": bilingual,
                 "appreciation": get_appreciation(
                     avg, academy=child.school, cycle=cycle_of_class(child.current_class),
                 ) if avg is not None else None,
                 "progression": (
-                    round(safe_float(avg_t2) - safe_float(avg_t1), 2)
+                    round(af(avg_t2) - af(avg_t1), 2)
                     if avg_t1 is not None and avg_t2 is not None else None
                 ),
                 "absent_count": absent_count,
@@ -404,9 +421,12 @@ class StudentDashboardView(APIView):
         # moyenne annuelle (moyenne des trimestres effectivement notés).
         annuel = Grade.resultat_annuel(student, school_year) if school_year else None
         avg = annuel.arrondie if annuel else None
-        grades_t1 = Grade.calculate_average(student, school_year, "T1") if school_year else None
-        grades_t2 = Grade.calculate_average(student, school_year, "T2") if school_year else None
-        grades_t3 = Grade.calculate_average(student, school_year, "T3") if school_year else None
+        from apps.grades.bareme import affichage_float, bareme_eleve
+        bareme = bareme_eleve(student, school_year)
+        af = lambda v, b=bareme: affichage_float(v, b)  # noqa: E731
+        grades_t1 = Grade.moyenne_exacte(student, school_year, "T1") if school_year else None
+        grades_t2 = Grade.moyenne_exacte(student, school_year, "T2") if school_year else None
+        grades_t3 = Grade.moyenne_exacte(student, school_year, "T3") if school_year else None
         from apps.grades.appreciations import cycle_of_class
         from apps.grades.models import get_appreciation
 
@@ -421,16 +441,16 @@ class StudentDashboardView(APIView):
                     "subject_id": info["subject_id"],
                     "subject_name": info["subject_name"],
                     "language": info["language"],
-                    "average": safe_float(info["average"]) if info["average"] is not None else None,
+                    "average": af(info.get("moyenne_exacte", info["average"])),
                     "has_notes": info["has_notes"],
                 }
                 for info in subj_map.values()
             ]
             bi = Grade.get_annual_bilingual(student, school_year)["annual"]
             bilingual = {
-                "fr_average": safe_float(bi["fr_average"]) if bi["fr_average"] is not None else None,
-                "en_average": safe_float(bi["en_average"]) if bi["en_average"] is not None else None,
-                "bilingual_average": safe_float(bi["bilingual_average"]) if bi["bilingual_average"] is not None else None,
+                "fr_average": af(bi["_exactes"]["fr_average"]),
+                "en_average": af(bi["_exactes"]["en_average"]),
+                "bilingual_average": af(bi["_exactes"]["bilingual_average"]),
             }
 
         # Filter attendance by active year
@@ -466,11 +486,12 @@ class StudentDashboardView(APIView):
                 "gender": student.gender,
             },
             "kpis": {
-                "average": safe_float(avg) if avg is not None else None,
-                "average_t1": safe_float(grades_t1) if grades_t1 is not None else None,
-                "average_t2": safe_float(grades_t2) if grades_t2 is not None else None,
-                "average_t3": safe_float(grades_t3) if grades_t3 is not None else None,
-                "annual_average": safe_float(avg) if avg is not None else None,
+                "average": af(annuel.valeur if annuel else None),
+                "bareme": bareme,
+                "average_t1": af(grades_t1),
+                "average_t2": af(grades_t2),
+                "average_t3": af(grades_t3),
+                "annual_average": af(annuel.valeur if annuel else None),
                 "average_status": annuel.statut if annuel else "indisponible",
                 "average_missing_terms": list(annuel.manquants) if annuel else [],
                 "subject_averages": subject_averages,
@@ -479,7 +500,7 @@ class StudentDashboardView(APIView):
                     avg, academy=student.school, cycle=cycle_of_class(student.current_class),
                 ) if avg is not None else None,
                 "progression": (
-                    round(safe_float(grades_t2) - safe_float(grades_t1), 2)
+                    round(af(grades_t2) - af(grades_t1), 2)
                     if grades_t1 is not None and grades_t2 is not None else None
                 ),
                 "absent_count": absent_count,
@@ -494,7 +515,8 @@ class StudentDashboardView(APIView):
             "recent_grades": [
                 {
                     "subject": g.subject.name,
-                    "value": float(g.value),
+                    "value": af(g.value),
+                    "bareme": bareme,
                     "period": g.period,
                     "bulletin": g.bulletin,
                     "coefficient": g.subject.coefficient,

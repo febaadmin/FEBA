@@ -18,6 +18,7 @@ import DataTable from "../../components/ui/DataTable";
 import Modal from "../../components/ui/Modal";
 import { extractApiError } from "../../utils/errors";
 import { t } from "../../i18n";
+import { formatNote } from "../../utils/bareme";
 import { useSchoolYearScope } from "../../hooks/useSchoolYearScope";
 import BulletinCommentManager, { OperationReport } from "../../components/bulletins/BulletinCommentManager";
 import BulletinPreviewDialog from "../../components/bulletins/BulletinPreviewDialog";
@@ -167,7 +168,7 @@ export default function AdminBulletins() {
       <span className="whitespace-nowrap">{libellePeriodeBulletin(r, bulletins)}</span>
     ) },
     { key: "year",         label: t("Année"),         accessor: "school_year_name" },
-    { key: "avg",          label: t("Moyenne"),       render: r => r.average != null ? `${parseFloat(r.average).toFixed(2)}/20` : "-" },
+    { key: "avg",          label: t("Moyenne"),       render: r => formatNote(r.average, r.bareme) },
     { key: "appreciation", label: t("Appréciation"),  accessor: "appreciation", render: r => r.appreciation ? t(r.appreciation) : "-" },
     { key: "comment",      label: t("Commentaire du directeur"), render: r => (
       <span className="block max-w-[220px] truncate text-xs" title={r.general_comment || ""}>
@@ -379,7 +380,7 @@ export default function AdminBulletins() {
                   <span className="min-w-0 break-words">
                     {t("Générée le")} {v.generated_at ? new Date(v.generated_at).toLocaleString() : "-"}
                     {v.generated_by ? ` · ${v.generated_by}` : ""}
-                    {v.average != null ? ` · ${parseFloat(v.average).toFixed(2)}/20` : ""}
+                    {v.average != null ? ` · ${formatNote(v.average, v.bareme)}` : ""}
                     <span className="block text-xs text-slate-500">{t("Remplacée le")} {new Date(v.replaced_at).toLocaleString()}{v.replaced_by ? ` · ${v.replaced_by}` : ""}</span>
                   </span>
                   {v.pdf_url ? (

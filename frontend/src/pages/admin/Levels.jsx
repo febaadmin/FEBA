@@ -12,15 +12,16 @@ import { t } from "../../i18n";
 import AcademyBadge from "../../components/AcademyBadge";
 import { useAcademy } from "../../context/AcademyContext";
 
-/* Le cycle décide du barème du bulletin (backend : apps.grades.grading) :
-   maternelle et primaire sur 10, collège et lycée sur 20. Le serveur
-   refuse un cycle incompatible avec le type de l'académie ; ces listes ne
-   servent qu'à ne pas proposer ce qui serait refusé. */
+/* Le cycle choisit le barème d'appréciations. Les notes sont sur 20 à tous les
+   niveaux par défaut ; la maternelle et le primaire peuvent être passés sur 10 par
+   l'administration (Bulletins → Configuration, apps.grades.bareme) — jamais
+   automatiquement. Le serveur refuse un cycle incompatible avec le type de
+   l'académie ; ces listes ne servent qu'à ne pas proposer ce qui serait refusé. */
 export const CYCLES = [
-  ["maternelle", "Maternelle", 10],
-  ["primaire", "Primaire", 10],
-  ["college", "Collège", 20],
-  ["lycee", "Lycée", 20],
+  ["maternelle", "Maternelle"],
+  ["primaire", "Primaire"],
+  ["college", "Collège"],
+  ["lycee", "Lycée"],
 ];
 const ALLOWED_BY_TYPE = {
   online: ["maternelle", "primaire", "college", "lycee"],
@@ -70,7 +71,7 @@ export default function AdminLevels() {
   const openEdit = (l) => { setEditItem(l); reset({ name: l.name, order: l.order, cycle: l.cycle }); setModalOpen(true); };
   const cycleLabel = (code) => {
     const row = CYCLES.find(([c]) => c === code);
-    return row ? `${t(row[1])} · /${row[2]}` : code || "-";
+    return row ? t(row[1]) : code || "-";
   };
   const onSubmit = (d) => {
     if (editItem) updateMut.mutate({ id: editItem.id, data: d });
@@ -168,12 +169,12 @@ export default function AdminLevels() {
           <div>
             <label className="label">{t("Cycle scolaire*")}</label>
             <select {...register("cycle", { required: true })} className="input" data-testid="level-cycle">
-              {allowedCycles.map(([code, label, scale]) => (
-                <option key={code} value={code}>{t(label)} : {t("bulletin sur")} {scale}</option>
+              {allowedCycles.map(([code, label]) => (
+                <option key={code} value={code}>{t(label)}</option>
               ))}
             </select>
             <p className="text-xs text-slate-500 mt-1">
-              {t("Le cycle fixe le barème du bulletin : maternelle et primaire sur 10, collège et lycée sur 20.")}
+              {t("Notes sur 20 à tous les niveaux par défaut. La maternelle et le primaire peuvent être notés sur 10 : Bulletins, Configuration.")}
             </p>
           </div>
           <div className="flex gap-3 justify-end pt-2">
