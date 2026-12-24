@@ -86,10 +86,17 @@ export default async function () {
   ok(S, "élève : moyennes affichées sur 20", /\d+\.\d{2}\/20/.test(texteEleve), texteEleve.slice(0, 160));
   ok(S, "élève : aucun affichage sur 10", !/\d\/10\b/.test(texteEleve));
   const jEleve = await jeton("student");
-  const annuelleEleve = (await api("GET", `/grades/averages/?school_year=${annee.id}&period=annual`, jEleve)).donnees;
+  // Une carte par période (T1, T2, T3, année) : la mention apparaît sur CHAQUE période dont
+  // le statut est provisoire (trimestre à deux bulletins dont un seul rempli, ou année
+  // incomplète). Le nombre attendu se lit donc sur les quatre périodes, pas sur l'année seule.
+  const statuts = {};
+  for (const periode of ["T1", "T2", "T3", "annual"]) {
+    statuts[periode] = (await api("GET", `/grades/averages/?school_year=${annee.id}&period=${periode}`, jEleve)).donnees?.statut;
+  }
+  const attenduesEleve = Object.values(statuts).filter((x) => x === "provisoire").length;
   const mentions = await pe.getByTestId("moyenne-provisoire").count();
-  ok(S, "élève : mention « Provisoire » si et seulement si l'année est provisoire",
-    (annuelleEleve?.statut === "provisoire") === (mentions > 0), `${annuelleEleve?.statut} / ${mentions} mention(s)`);
+  ok(S, "élève : une mention « Provisoire » par période provisoire (trimestres et année)",
+    mentions === attenduesEleve, `${JSON.stringify(statuts)} / ${mentions} mention(s)`);
   await pe.context().close();
 
   const pp = await connecter("parent");

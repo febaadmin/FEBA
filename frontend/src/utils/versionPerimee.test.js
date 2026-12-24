@@ -66,4 +66,20 @@ describe("ERR-016F73 : signalement d'une erreur d'affichage", () => {
     const envoyer = vi.fn(() => Promise.reject(new Error("réseau")));
     await expect(signalerErreurInterface("rendu", new Error("y"), envoyer, 1)).resolves.toBeUndefined();
   });
+
+  it("un doublon attend l'envoi en cours (le rechargement ne coupe pas le signalement)", async () => {
+    let terminer;
+    const envoyer = vi.fn(() => new Promise((r) => { terminer = r; }));
+    const e = new Error("Failed to fetch dynamically imported module: /assets/x.js");
+    const premier = signalerErreurInterface("chunk", e, envoyer, 1);
+    const second = signalerErreurInterface("chunk", e, envoyer, 2);
+    let fini = false;
+    second.then(() => { fini = true; });
+    await Promise.resolve(); await Promise.resolve();
+    expect(fini).toBe(false);                 // le doublon n'est pas résolu avant l'envoi réel
+    terminer();
+    await premier; await second;
+    expect(fini).toBe(true);
+    expect(envoyer).toHaveBeenCalledTimes(1);
+  });
 });

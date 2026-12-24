@@ -41,12 +41,17 @@ export function signalerErreurInterface(type, erreur, envoyer = (d) => import(".
   // ERR-016F73 : la même erreur, re-déclenchée par « Réessayer » ou un nouveau rendu, ne part
   // qu'une fois par minute (elle reste dans la console). L'incident garde son nombre réel
   // d'occurrences distinctes sans être gonflé par une boucle de réessais.
+  // Un doublon renvoie l'envoi EN COURS (jamais une promesse déjà résolue) : un appelant qui
+  // attend l'envoi avant de recharger la page (signalerPuisRecharger) l'attend vraiment, même
+  // si un autre chemin (préchargement, ErrorBoundary) a signalé la même erreur juste avant.
   const cle = `${donnees.type}|${donnees.route}|${donnees.message}`;
-  if (maintenant - (DEJA_SIGNALES.get(cle) ?? -Infinity) < DELAI_DOUBLON_MS) return Promise.resolve();
-  DEJA_SIGNALES.set(cle, maintenant);
-  return Promise.resolve()
+  const precedent = DEJA_SIGNALES.get(cle);
+  if (precedent && maintenant - precedent.a < DELAI_DOUBLON_MS) return precedent.envoi;
+  const envoi = Promise.resolve()
     .then(() => envoyer(donnees))
     .then(() => undefined, () => undefined);
+  DEJA_SIGNALES.set(cle, { a: maintenant, envoi });
+  return envoi;
 }
 
 /**
