@@ -7,6 +7,9 @@ COPY package*.json ./
 RUN npm ci
 
 COPY . .
+# Commit déployé, écrit dans <meta name="feba-version"> de index.html (preuve de version).
+ARG FEBA_VERSION=inconnue
+ENV VITE_FEBA_VERSION=$FEBA_VERSION
 RUN npm run build
 
 FROM nginx:1.28.1-alpine

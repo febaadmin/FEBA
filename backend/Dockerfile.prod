@@ -47,6 +47,10 @@ ENV HOME=/home/feba
 COPY --chown=feba:feba . .
 USER feba
 
+# Commit déployé (en fin de fichier : ne casse pas le cache des couches précédentes).
+ARG FEBA_VERSION=inconnue
+ENV FEBA_VERSION=$FEBA_VERSION
+
 EXPOSE 8000
 # L'entrypoint prod effectue : attendre postgres → check → migrate → collectstatic → gunicorn
 CMD ["python", "/app/entrypoint.prod.py"]

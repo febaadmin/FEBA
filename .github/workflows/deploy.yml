@@ -162,6 +162,8 @@ jobs:
           # redonne le même identifiant d'image : nginx inchangé est alors reconnu comme tel
           # (déploiements #66 à #68 : même configuration 1b23d44b, trois identifiants différents).
           export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+          # Commit déployé inscrit dans les images : /api/health/ et <meta name="feba-version">.
+          export FEBA_VERSION="$DEPLOY_SHA"
           if ! compose build; then
             echo "ERREUR : construction impossible. Rien n'a été remplacé."
             restore_previous
@@ -391,6 +393,15 @@ jobs:
           done
 
           echo
+          echo "==> Version réellement servie"
+          servie="$(curl --fail --silent https://globalfeba.com/api/health/ \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))')"
+          echo "Commit servi par l'API : $servie ; commit déployé : $DEPLOY_SHA"
+          if [ "$servie" != "$DEPLOY_SHA" ]; then
+            echo "ERREUR : l'API ne sert pas le commit déployé."
+            exit 1
+          fi
+
           echo "==> État final"
           docker compose \
             --env-file .env.prod \

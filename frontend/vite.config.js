@@ -2,8 +2,18 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
+// Version déployée (commit) dans index.html : vérifiable par n'importe quel navigateur,
+// sans information sensible. « dev » hors déploiement.
+const versionFeba = () => ({
+  name: "feba-version",
+  transformIndexHtml: (html) => {
+    const v = /^[0-9a-f]{7,40}$/.test(process.env.VITE_FEBA_VERSION || "") ? process.env.VITE_FEBA_VERSION : "dev";
+    return html.replace("</head>", `  <meta name="feba-version" content="${v}" />\n  </head>`);
+  },
+});
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), versionFeba()],
   build: {
     rollupOptions: {
       output: {
