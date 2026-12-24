@@ -292,7 +292,8 @@ class ParentDashboardView(APIView):
             # filtrait sur period=None → jamais aucune note → moyenne toujours
             # vide ("—") sur le tableau de bord parent. La moyenne générale
             # est la moyenne annuelle (moyenne des trimestres notés).
-            avg = Grade.calculate_annual_average(child, school_year) if school_year else None
+            annuel = Grade.resultat_annuel(child, school_year) if school_year else None
+            avg = annuel.arrondie if annuel else None
             avg_t1 = Grade.calculate_average(child, school_year, "T1") if school_year else None
             avg_t2 = Grade.calculate_average(child, school_year, "T2") if school_year else None
             avg_t3 = Grade.calculate_average(child, school_year, "T3") if school_year else None
@@ -347,6 +348,9 @@ class ParentDashboardView(APIView):
                 "level": child.current_class.level.name if child.current_class and child.current_class.level else "-",
                 "school_year": child.school_year.name if child.school_year else "-",
                 "average": safe_float(avg) if avg is not None else None,
+                # (T1 + T2 + T3) / 3 : provisoire tant qu'un trimestre n'a pas de note.
+                "average_status": annuel.statut if annuel else "indisponible",
+                "average_missing_terms": list(annuel.manquants) if annuel else [],
                 "average_t1": safe_float(avg_t1) if avg_t1 is not None else None,
                 "average_t2": safe_float(avg_t2) if avg_t2 is not None else None,
                 "average_t3": safe_float(avg_t3) if avg_t3 is not None else None,
@@ -398,7 +402,8 @@ class StudentDashboardView(APIView):
         # filtrait sur period=None → la « Moyenne générale » du tableau de
         # bord élève était toujours vide ("—"). La moyenne générale est la
         # moyenne annuelle (moyenne des trimestres effectivement notés).
-        avg = Grade.calculate_annual_average(student, school_year) if school_year else None
+        annuel = Grade.resultat_annuel(student, school_year) if school_year else None
+        avg = annuel.arrondie if annuel else None
         grades_t1 = Grade.calculate_average(student, school_year, "T1") if school_year else None
         grades_t2 = Grade.calculate_average(student, school_year, "T2") if school_year else None
         grades_t3 = Grade.calculate_average(student, school_year, "T3") if school_year else None
@@ -466,6 +471,8 @@ class StudentDashboardView(APIView):
                 "average_t2": safe_float(grades_t2) if grades_t2 is not None else None,
                 "average_t3": safe_float(grades_t3) if grades_t3 is not None else None,
                 "annual_average": safe_float(avg) if avg is not None else None,
+                "average_status": annuel.statut if annuel else "indisponible",
+                "average_missing_terms": list(annuel.manquants) if annuel else [],
                 "subject_averages": subject_averages,
                 "bilingual": bilingual,
                 "appreciation": get_appreciation(

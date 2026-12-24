@@ -273,7 +273,6 @@ function Resultats({ params, contexte }) {
       const population = t("{n} élèves notés, {m} notes", { n: s.eleves_notes, m: s.notes });
       return (
         <div className="space-y-4" data-testid="analyse-resultats">
-          {r.bareme_mixte && <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">{t("La sélection mélange des niveaux notés sur 10 et sur 20 : les moyennes sont affichées sur 20.")}</p>}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <Tuile testid="res-moyenne" accent titre={t("Moyenne générale")} valeur={sur(s.moyenne)} detail={`${t("Médiane")} ${sur(s.mediane)}`} />
             <Tuile testid="res-reussite" accent titre={t("Taux de réussite")} valeur={val(s.taux_reussite, t, " %")} detail={`${t("Seuil")} ${r.seuil_pourcent} %`} />

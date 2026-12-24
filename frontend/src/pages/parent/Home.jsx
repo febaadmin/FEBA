@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardAPI, announcementsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 import { motion } from "framer-motion";
 import { TrendingUp, AlertCircle, BookOpen, Users, Megaphone } from "lucide-react";
 import AnnouncementModal from "../../components/ui/AnnouncementModal";
@@ -56,6 +57,7 @@ export default function ParentHome() {
                   <p className={`font-bold text-sm ${child.average >= 10 ? "text-success" : "text-danger"}`}>
                     {child.average != null ? `${Number(child.average).toFixed(2)}/20` : "-"}
                   </p>
+                  <MentionProvisoire statut={child.average_status} manquants={child.average_missing_terms} />
                   {child.appreciation && (
                     <p className="text-[10px] text-slate-400">{t(child.appreciation)}</p>
                   )}

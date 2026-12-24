@@ -9,7 +9,7 @@ seconde). Les tests existants (`test_bulletin_layout.py`) n'utilisaient que
 2 à 4 matières : la régression était invisible.
 
 Ce fichier passe par la base et par l'API réelles :
-  - académies créées par le service (`create_academy`), primaire /10 et
+  - académies créées par le service (`create_academy`), primaire et
     secondaire /20 ;
   - matières, classes, élèves, notes en base ; moyennes calculées par le
     modèle, jamais fournies au générateur ;
@@ -75,7 +75,7 @@ def chars_outside_page(content):
 
 
 class Base(TestCase):
-    """Une académie primaire (/10) et une secondaire (/20), créées par le service."""
+    """Une académie primaire et une secondaire (toutes deux sur 20), créées par le service."""
 
     @classmethod
     def setUpTestData(cls):
@@ -184,8 +184,8 @@ class RenderedBulletinTests(Base):
         self.assertIn("Non noté", text)
 
     def test_moyenne_generale_ponderee_et_bareme(self):
-        """La moyenne imprimée est celle du modèle (coefficients), dans le barème du niveau."""
-        for built, scale in ((self.secondary, 20), (self.primary, 10)):
+        """La moyenne imprimée est celle du modèle (coefficients), sur 20 à tous les niveaux."""
+        for built, scale in ((self.secondary, 20), (self.primary, 20)):
             with self.subTest(bareme=scale):
                 pupil, subjects = self.make_class(built, 6, 4, name=f"Bar{scale}")
                 avg = Grade.calculate_average(pupil, built.year, "T1")
@@ -193,7 +193,8 @@ class RenderedBulletinTests(Base):
                 text = self.assert_complete_one_page(self.render(pupil, built), pupil, subjects,
                                                      built, "1ER TRIMESTRE")
                 self.assertIn(f"Moyenne Générale {expected}", text)
-                self.assertIn(f"/{scale}", expected)
+                self.assertIn("/20", expected)
+                self.assertNotIn("/10", text)
 
     def test_noms_longs_et_accents(self):
         pupil, subjects = self.make_class(

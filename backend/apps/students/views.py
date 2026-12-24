@@ -430,6 +430,7 @@ class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 # bulletins) : plus de moyenne brute des notes qui mélangerait B1 et B2.
                 'grades_average': (lambda m: float(m) if m is not None else None)(
                     Grade.calculate_annual_average(student, year)) if g['count'] else None,
+                'grades_average_status': Grade.resultat_annuel(student, year).statut if g['count'] else 'indisponible',
                 'absences':       att['absences'] or 0,
                 'lates':          att['lates'] or 0,
                 'excused':        att['excused'] or 0,

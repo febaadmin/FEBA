@@ -3,6 +3,7 @@ import { rattachementCourt } from "../../utils/bulletins";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardAPI, announcementsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 import StatCard from "../../components/ui/StatCard";
 import { GraduationCap, FileText, Calendar, AlertCircle, Megaphone } from "lucide-react";
 import { motion } from "framer-motion";
@@ -58,8 +59,8 @@ export default function StudentHome() {
           { label: t("Moyenne T1"), value: kpis.average_t1 },
           { label: t("Moyenne T2"), value: kpis.average_t2 },
           { label: t("Moyenne T3"), value: kpis.average_t3 },
-          { label: t("Moyenne annuelle"), value: kpis.annual_average },
-        ].map(({ label, value }) => (
+          { label: t("Moyenne annuelle"), value: kpis.annual_average, annuelle: true },
+        ].map(({ label, value, annuelle }) => (
           <div key={label} className="card text-center py-4">
             <p className="text-xs font-medium text-slate-500 mb-1">{label}</p>
             <p className={`text-xl font-bold ${
@@ -68,6 +69,7 @@ export default function StudentHome() {
             }`}>
               {value != null ? `${Number(value).toFixed(2)}/20` : "-"}
             </p>
+            {annuelle && <MentionProvisoire statut={kpis.average_status} manquants={kpis.average_missing_terms} className="mt-1" />}
           </div>
         ))}
       </div>

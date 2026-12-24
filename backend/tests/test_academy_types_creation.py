@@ -291,10 +291,9 @@ class LevelCycleRulesTests(Base):
         self.assertEqual(r.status_code, 400)
 
     def test_baremes_des_niveaux_initialises(self):
-        for level in self.secondary.levels.all():
+        # Échelle unique (déc. 2026) : tous les niveaux, primaire compris, sont notés sur 20.
+        for level in list(self.secondary.levels.all()) + list(self.primary.levels.all()):
             self.assertEqual(get_grading_scale(level), 20, level.name)
-        for level in self.primary.levels.all():
-            self.assertEqual(get_grading_scale(level), 10, level.name)
 
     def test_academie_non_classee_garde_tous_les_cycles(self):
         r = self.level(self.feba, name="Seconde", cycle="lycee")

@@ -27,10 +27,16 @@ export function normalizeGradeInput(raw) {
   return s;
 }
 
-/** Vrai si la saisie représente une note valide dans [0, 20]. */
+/**
+ * Vrai si la saisie EST une note valide sur 20 : nombre de 0 à 20, deux décimales au
+ * plus (virgule ou point). La saisie est jugée TELLE QUE TAPÉE (déc. 2026) : « -2 »
+ * était auparavant accepté comme 2 (le signe était retiré), « 1o » comme 1 ; une note
+ * négative ou mal tapée est désormais refusée, jamais corrigée en silence.
+ */
 export function isValidGrade(raw) {
-  const s = normalizeGradeInput(raw);
-  if (s === "" || s === ".") return false;
+  if (raw == null) return false;
+  const s = String(raw).trim().replace(",", ".");
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(s)) return false;
   const n = Number(s);
   return Number.isFinite(n) && n >= 0 && n <= 20;
 }

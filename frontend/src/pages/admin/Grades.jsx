@@ -38,6 +38,7 @@ import ChampBulletinRattachement from "../../components/bulletins/ChampBulletinR
 import { rattachementCourt, deplacementBulletin } from "../../utils/bulletins";
 
 import { ageText, studentOptionLabel } from "../../utils/age";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 const PERIODS = [
   { value: "T1", label: "Trimestre 1" },
   { value: "T2", label: "Trimestre 2" },
@@ -733,8 +734,9 @@ export default function AdminGrades() {
                   <p className="text-blue-200 text-sm">{summary.class_name} : {selectedPeriod} : {summary.school_year}</p>
                 </div>
                 <div className="ml-auto text-right">
-                  <div className="text-2xl font-bold text-yellow-400">{summary.average ? `${parseFloat(summary.average).toFixed(2)}/20` : "-"}</div>
-                  <div className="text-blue-200 text-xs">{t("Rang")} : {summary.rank || "-"}</div>
+                  <div className="text-2xl font-bold text-yellow-400">{summary.average != null ? `${parseFloat(summary.average).toFixed(2)}/20` : "-"}</div>
+                  <MentionProvisoire statut={summary.statut} manquants={summary.manquants} couleur="text-amber-200" />
+                  <div className="text-blue-200 text-xs">{t("Rang")} : {summary.rank ?? "-"}</div>
                 </div>
               </div>
               <table className="w-full">

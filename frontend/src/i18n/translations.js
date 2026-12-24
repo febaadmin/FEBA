@@ -2820,8 +2820,13 @@ export const EN = {
     "Word documents (DOCX) are not accepted: export them to PDF from Word.",
   "Lignes":
     "Lines",
-  "Moyenne minimale, sur 20 (convertie sur 10 pour le primaire)":
-    "Minimum average, out of 20 (converted to /10 for primary)",
+  "Toutes les notes sont sur 20.": "All grades are out of 20.",
+  "Provisoire": "Provisional",
+  "Provisoire : {m} sans note": "Provisional: {m} without grades",
+  "bulletin {n}": "report card {n}",
+  "La moyenne officielle sera calculée quand toutes les périodes auront des notes.": "The official average will be calculated once every period has grades.",
+  "Moyenne annuelle minimale, sur 20":
+    "Minimum annual average, out of 20",
   "Nouvelle version créée à partir de celle-ci (brouillon).":
     "New version created from this one (draft).",
   "Objet du certificat (facultatif, sinon celui du gabarit)":
@@ -3816,7 +3821,6 @@ export const EN = {
   "Définitions": "Definitions",
   "Non disponible": "Not available",
   "Aucune donnée pour cette sélection.": "No data for this selection.",
-  "La sélection mélange des niveaux notés sur 10 et sur 20 : les moyennes sont affichées sur 20.": "The selection mixes levels graded out of 10 and out of 20: averages are shown out of 20.",
   "Taux de réussite": "Success rate",
   "Élèves notés": "Students graded",
   "notes": "grades",

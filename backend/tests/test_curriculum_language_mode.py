@@ -288,12 +288,12 @@ class GradeWriteTests(GradeFixture):
 class BulletinTests(GradeFixture):
     """Vrais PDF, relus : sections, moyennes, barèmes /10 et /20."""
 
-    def test_francais_uniquement_primaire_sur_10(self):
+    def test_francais_uniquement_primaire_sur_20(self):
         code = "TESTETE_FR"
         pupil, klass, (fr, maths, chant), _ = self.setup_pupil(
             code, [("Lecture", "fr", 3), ("Mathématiques", "fr", 2), ("Chant", "fr", 1)])
-        self.grade(code, pupil, fr, 16)      # /20 interne → 8/10
-        self.grade(code, pupil, maths, 12)   # → 6/10 ; « Chant » sans note
+        self.grade(code, pupil, fr, 16)
+        self.grade(code, pupil, maths, 12)   # « Chant » sans note
         avg = Grade.calculate_average(pupil, self.year(code), "T1")
         self.assertEqual(Decimal(avg), Decimal("14.40"))   # (16×3 + 12×2) / 5 ; note absente ignorée
         bilingual = Grade.calculate_bilingual_averages(pupil, self.year(code), "T1")
@@ -304,7 +304,8 @@ class BulletinTests(GradeFixture):
         self.assertNotIn(SECTION_EN, text)
         self.assertNotIn(MOY_BI, text)
         self.assertNotIn("60%", text)
-        self.assertIn("7.20/10", text)       # 14,40/20 imprimé sur 10
+        self.assertIn("14.40/20", text)      # échelle unique : plus d'impression sur 10 au primaire
+        self.assertNotIn("/10", text)
 
     def test_anglais_uniquement_secondaire_sur_20(self):
         code = "TESTETE_EN"

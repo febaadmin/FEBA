@@ -65,6 +65,8 @@ class EpreuveSerializer(serializers.ModelSerializer):
     questions = EpreuveQuestionSerializer(many=True, read_only=True)
     subject_name = serializers.CharField(source="subject.name", read_only=True)
     class_name = serializers.CharField(source="class_obj.name", read_only=True)
+    # Déclaré ici pour un refus explicite (« sur 20 ») plutôt que le message générique du modèle.
+    note_max = serializers.DecimalField(max_digits=6, decimal_places=2, required=False)
 
     class Meta:
         model = Epreuve
@@ -75,6 +77,11 @@ class EpreuveSerializer(serializers.ModelSerializer):
                   "questions", "created_at"]
         read_only_fields = ["id", "statut", "resultats_publies", "created_at"]
         extra_kwargs = {"school_year": {"required": False}, "politique": {"required": False}}
+
+    def validate_note_max(self, valeur):
+        if valeur is not None and valeur != 20:
+            raise serializers.ValidationError("Toutes les notes de FEBA sont sur 20 : la note maximale d'une épreuve est 20.")
+        return valeur
 
     def validate(self, attrs):
         school = self.context["school"]

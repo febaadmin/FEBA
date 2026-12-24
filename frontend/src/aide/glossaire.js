@@ -41,7 +41,7 @@ export const TERMES = [
     parent: ["Groupe dans lequel votre enfant est inscrit cette année.", "Group your child is enrolled in this year."],
     student: ["Ton groupe de l'année : tu y suis tes cours avec tes camarades.", "Your group for the year: you take your lessons there with your classmates."] } },
   { id: "niveau", terme: ["Niveau", "Level"], definitions: {
-    ...PERSONNEL("Étape du cursus (CI, CM2, 6e…) ; son cycle fixe le barème des notes et sert à définir les tarifs.", "Stage of the curriculum (CI, CM2, 6th grade…); its cycle sets the grading scale and is used to set fees."),
+    ...PERSONNEL("Étape du cursus (CI, CM2, 6e…) ; son cycle choisit le barème d'appréciations et sert à définir les tarifs. Les notes sont sur 20 à tous les niveaux.", "Stage of the curriculum (CI, CM2, 6th grade…); its cycle selects the appreciation scale and is used to set fees. Grades are out of 20 at every level."),
     parent: ["Étape du cursus de votre enfant (par exemple CM2).", "Stage of your child's curriculum (for example CM2)."],
     student: ["Ton année d'études (par exemple CM2 ou 6e).", "Your year of study (for example CM2 or 6th grade)."] } },
   { id: "matiere", terme: ["Matière", "Subject"], definitions: {

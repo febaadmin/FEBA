@@ -15,6 +15,7 @@ import DataTable from "../../components/ui/DataTable";
 import { TrendingUp, BookOpen, Globe } from "lucide-react";
 import DetailBulletins from "../../components/grades/DetailBulletins";
 import { t } from "../../i18n";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 
 /* ── Carte moyenne ──────────────────────────────────────────────────────────── */
 function AvgCard({ label, value, icon: Icon, color }) {
@@ -82,6 +83,7 @@ function ChildAverages({ child, period, schoolYearId }) {
         <AvgCard label={t("Moy. Bilingue")}  value={bi?.bilingual_average} icon={TrendingUp} color="purple" />
       </div>
       <DetailBulletins bulletins={avg?.bulletins} className="mt-2" />
+      <MentionProvisoire statut={avg?.statut} manquants={avg?.manquants} className="mt-1" />
     </div>
   );
 }

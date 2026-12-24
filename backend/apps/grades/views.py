@@ -61,6 +61,37 @@ def _log_grade(grade, old_value, old_comment, action, request_user, justificatio
     )
 
 
+def _etat_moyenne(student, school_year, period, bulletin=None):
+    """
+    Statut d'une moyenne générale, pour l'interface : un trimestre ou une année
+    « provisoire » ne doit jamais être présenté comme officiel.
+    """
+    if bulletin is not None or (period and period not in ("T1", "T2", "T3", "annual")):
+        valeur = Grade.calculate_average(student, school_year, period, bulletin=bulletin)
+        return {"statut": "complet" if valeur is not None else "indisponible", "provisoire": False, "manquants": []}
+    if period in ("T1", "T2", "T3"):
+        return Grade.resultat_trimestre(student, school_year, period).pour_api()
+    return Grade.resultat_annuel(student, school_year).pour_api()
+
+
+def classer(lignes, cle="average"):
+    """
+    Rang dans la classe : seuls les élèves qui ont une moyenne sont classés ; deux
+    moyennes égales (au centième affiché) ont le même rang (1, 2, 2, 4). Sans moyenne :
+    rang None, en fin de liste — jamais classé comme un 0.
+    """
+    notes = sorted((l for l in lignes if l[cle] is not None), key=lambda l: -l[cle])
+    rang, precedent = 0, None
+    for i, l in enumerate(notes, 1):
+        if l[cle] != precedent:
+            rang, precedent = i, l[cle]
+        l["rank"] = rang
+    sans = [l for l in lignes if l[cle] is None]
+    for l in sans:
+        l["rank"] = None
+    return notes + sans
+
+
 def _enseignant_voit_eleve(user, student):
     """Un enseignant ne consulte que les élèves de ses classes."""
     teacher = getattr(user, "teacher_profile", None)
@@ -456,6 +487,17 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                     errors.append({"item": item, "error": refus})
                     continue
 
+                # Échelle unique : 0 ≤ note ≤ 20, refusée ici avec un message clair (avant :
+                # aucune vérification sur cette route, 21 ou 99,99 étaient enregistrés).
+                from .moteur import note_valide
+                try:
+                    valeur = Decimal(str(item.get("value")).replace(",", "."))
+                except Exception:
+                    valeur = None
+                if valeur is None or not note_valide(valeur) or valeur != valeur.quantize(Decimal("0.01")):
+                    errors.append({"item": item, "error": "La note doit être un nombre entre 0 et 20 (deux décimales au plus)."})
+                    continue
+
                 enrollment, _ = get_or_create_enrollment(student, school_year.id)
 
                 # CORRECTION : crée toujours une nouvelle note
@@ -466,7 +508,7 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                     enrollment=enrollment,
                     period=item["period"],
                     bulletin=int(item.get("bulletin") or 1),
-                    value=item["value"],
+                    value=valeur,
                     note_type=item.get("note_type", "devoir"),
                     note_coefficient=item.get("note_coefficient", 1),
                     comment=item.get("comment", ""),
@@ -738,14 +780,23 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             par_bulletin = ({str(b): (float(m) if m is not None else None)
                              for b, m in Grade.moyennes_bulletins(student, school_year, period).items()}
                             if period in ("T1", "T2", "T3") else {})
-            return Response({
+            etat = _etat_moyenne(student, school_year, period, bulletin)
+            reponse = {
                 "average":     float(avg) if avg is not None else None,
                 "student":     student_id,
                 "period":      period,
                 "bulletin":    bulletin,
                 "bulletins":   par_bulletin,
                 "by_subject":  subject_avgs,
-            })
+                # complet | provisoire | indisponible — et ce qui manque (bulletins ou trimestres).
+                "statut":      etat["statut"],
+                "provisoire":  etat["provisoire"],
+                "manquants":   etat["manquants"],
+            }
+            if not period or period == "annual":
+                reponse["trimestres"] = {t: (float(m) if m is not None else None) for t, m in
+                                         ((t, Grade.calculate_average(student, school_year, t)) for t in ("T1", "T2", "T3"))}
+            return Response(reponse)
         except Student.DoesNotExist:
             return Response({"error": "Élève introuvable"}, status=404)
         except Exception as exc:  # pragma: no cover — filet de sécurité
@@ -873,16 +924,9 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             from apps.students.services import eleves_de_la_classe
             class_students = list(eleves_de_la_classe(student_class, school_year))
             total_in_class = len(class_students)
-            avgs_list = []
-            for s in class_students:
-                a = Grade.calculate_average(s, school_year, period, bulletin=bulletin)
-                if a is not None:
-                    avgs_list.append((s.id, float(a)))
-            avgs_list.sort(key=lambda x: -x[1])
-            for r, (sid, _) in enumerate(avgs_list, 1):
-                if sid == student.id:
-                    rank = r
-                    break
+            lignes = classer([{"id": s.id, "average": Grade.calculate_average(s, school_year, period, bulletin=bulletin)}
+                              for s in class_students])
+            rank = next((l["rank"] for l in lignes if l["id"] == student.id), None)
 
         return Response({
             "student_id":   student.id,
@@ -891,6 +935,8 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
             "school_year":  school_year.name,
             "period":       period,
             "average":      float(avg) if avg is not None else None,
+            **{k: v for k, v in _etat_moyenne(student, school_year, period, bulletin).items()
+               if k in ("statut", "provisoire", "manquants")},
             "letter":       letter,
             "meaning":      meaning,
             "stars":        stars,
@@ -931,9 +977,17 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
 
         from apps.core.age import age_info
 
-        students = Student.objects.filter(
-            current_class_id=class_id, is_active=True,
-        ).select_related("school")
+        # Élèves de la classe POUR L'ANNÉE demandée (inscriptions), pas le pointeur
+        # current_class : une année passée listait sinon les élèves d'aujourd'hui.
+        from apps.classes.models import Class
+        from apps.students.services import eleves_de_la_classe
+        classe = Class.objects.filter(pk=class_id).first()
+        if classe is None or school_year is None:
+            students = Student.objects.none()
+        else:
+            students = Student.objects.filter(
+                pk__in=[e.pk for e in eleves_de_la_classe(classe, school_year)], is_active=True,
+            ).select_related("school")
         if school is not None:
             students = students.filter(school=school)
         elif not request.user.is_superadmin():
@@ -951,11 +1005,8 @@ class GradeViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 "average":      float(avg) if avg is not None else None,
             })
 
-        data.sort(key=lambda x: -(x["average"] or 0))
-        for i, d in enumerate(data, 1):
-            d["rank"] = i
-
-        return Response(data)
+        # Ex æquo au même rang ; sans moyenne : pas de rang (jamais classé comme un 0).
+        return Response(classer(data))
 
 
 # (FIX v32) _ensure_zeros_for_period supprimé : les matières non notées

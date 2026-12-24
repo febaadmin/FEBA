@@ -65,7 +65,7 @@ export default function StudentBulletins() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {bulletins.map((b, i) => {
-            const avg = b.average ? parseFloat(b.average) : null;
+            const avg = b.average != null ? parseFloat(b.average) : null;
             const avgColor = avg === null ? "text-slate-400" : avg >= 14 ? "text-green-600" : avg >= 10 ? "text-amber-600" : "text-red-600";
             const letterColor = LETTER_COLORS[b.letter] || "text-slate-600";
             return (

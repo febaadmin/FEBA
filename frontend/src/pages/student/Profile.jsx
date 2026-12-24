@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { authAPI, studentsAPI, gradesAPI, attendanceAPI, homeworkAPI, schoolsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 import AvatarUpload from "../../components/ui/AvatarUpload";
 import { Save, Lock, Eye, EyeOff, BookOpen, AlertCircle, ClipboardList } from "lucide-react";
 import { extractApiError } from "../../utils/errors";
@@ -49,9 +50,16 @@ export default function StudentProfile() {
   const homework = homeworkData?.data?.results || homeworkData?.data || [];
 
   const absences = attendRecords.filter(r => r.status === "absent" || r.status === "late");
-  const avgGrade = grades.length > 0
-    ? (grades.reduce((sum, g) => sum + parseFloat(g.value || 0), 0) / grades.length).toFixed(2)
-    : null;
+  // Moyenne annuelle du SERVEUR (moteur unique : (T1 + T2 + T3) / 3, chaque trimestre
+  // = moyenne de ses bulletins). Avant : moyenne brute, dans le navigateur, des notes
+  // d'une seule page de résultats — sans coefficients ni trimestres.
+  const { data: moyData } = useQuery({
+    queryKey: ["student-average-profile", student?.id, currentYear?.id],
+    queryFn: () => gradesAPI.averages({ student: student.id, school_year: currentYear?.id, period: "annual" }),
+    enabled: !!(student?.id && currentYear?.id),
+  });
+  const moyenne = moyData?.data;
+  const avgGrade = moyenne?.average != null ? Number(moyenne.average).toFixed(2) : null;
 
   const { register: regPwd, handleSubmit: hsPwd, reset: resetPwd } = useForm();
   const [showOldPwd, setShowOldPwd] = useState(false);
@@ -86,9 +94,10 @@ export default function StudentProfile() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="card text-center py-4">
             <ClipboardList className="w-6 h-6 mx-auto mb-2 text-blue-500" />
-            <p className="text-2xl font-bold text-slate-800">{grades.length}</p>
+            <p className="text-2xl font-bold text-slate-800">{gradesData?.data?.count ?? grades.length}</p>
             <p className="text-xs text-slate-500 mt-0.5">{t("Notes cette année")}</p>
             {avgGrade && <p className="text-sm font-semibold text-primary mt-1">{t("Moy.")} {avgGrade}/20</p>}
+            {avgGrade && <MentionProvisoire statut={moyenne?.statut} manquants={moyenne?.manquants} />}
           </div>
           <div className="card text-center py-4">
             <AlertCircle className="w-6 h-6 mx-auto mb-2 text-amber-500" />

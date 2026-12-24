@@ -104,23 +104,24 @@ class CentreAnalyseTests(TestCase):
         r = self.get(self.admin, "resultats/", niveau=self.ce1.pk, periode="T1")
         self.assertEqual(r.status_code, 200, r.data)
         s = r.data["synthese"]
-        self.assertEqual((r.data["bareme"], r.data["bareme_mixte"]), (10, False))
+        # Échelle unique sur 20 (déc. 2026) : plus d'affichage sur 10 pour le primaire.
+        self.assertEqual((r.data["bareme"], r.data["bareme_mixte"]), (20, False))
         self.assertEqual((s["eleves_notes"], s["notes"]), (3, 7))
         moy20 = (Decimal(14) + Decimal(22) / 3 + Decimal(10)) / 3
-        self.assertEqual(s["moyenne"], round(float(moy20 / 2), 2))
+        self.assertEqual(s["moyenne"], round(float(moy20), 2))
         self.assertEqual(s["taux_reussite"], 66.7)                    # Ana 14 et Cleo 10 sur 20
         self.assertEqual(sum(t["eleves"] for t in r.data["repartition"]), 3)
         self.assertEqual(sum(m["eleves"] for m in r.data["maitrise"]), 3)
         self.assertEqual([c["nom"] for c in r.data["par_classe"]], ["CE1-A", "CE1-B"])
-        self.assertEqual(r.data["par_classe"][0]["moyenne"], round(float((Decimal(14) + Decimal(22) / 3) / 2 / 2), 2))
+        self.assertEqual(r.data["par_classe"][0]["moyenne"], round(float((Decimal(14) + Decimal(22) / 3) / 2), 2))
 
     def test_bareme_mixte_et_progression(self):
         r = self.get(self.admin, "resultats/", periode="T1").data
-        self.assertEqual((r["bareme"], r["bareme_mixte"]), (20, True))
+        self.assertEqual((r["bareme"], r["bareme_mixte"]), (20, False))      # une seule échelle : 20
         p = self.get(self.admin, "resultats/", classe=self.ce1a.pk).data["progression"]
         self.assertEqual([x["periode"] for x in p], ["T1", "T2"])
-        self.assertEqual(p[0]["moyenne"], round(float((Decimal(14) + Decimal(22) / 3) / 2 / 2), 2))
-        self.assertEqual((p[1]["moyenne"], p[1]["eleves_notes"]), (9.0, 1))
+        self.assertEqual(p[0]["moyenne"], round(float((Decimal(14) + Decimal(22) / 3) / 2), 2))
+        self.assertEqual((p[1]["moyenne"], p[1]["eleves_notes"]), (18.0, 1))
 
     def test_listes_conditions_comparables(self):
         r = self.get(self.admin, "resultats/", periode="T1").data
@@ -135,7 +136,7 @@ class CentreAnalyseTests(TestCase):
 
     def test_matieres(self):
         m = {x["nom"]: x for x in self.get(self.admin, "matieres/", niveau=self.ce1.pk, periode="T1").data["matieres"]}
-        self.assertEqual(m["Mathématiques"]["moyenne"], 5.5)            # (15 + 8 + 10) / 3 = 11 sur 20
+        self.assertEqual(m["Mathématiques"]["moyenne"], 11.0)           # (15 + 8 + 10) / 3 = 11 sur 20
         self.assertEqual((m["Mathématiques"]["notes"], m["Mathématiques"]["eleves_notes"]), (4, 3))
         self.assertEqual(m["Mathématiques"]["coefficient"], 2)
 
@@ -172,7 +173,10 @@ class CentreAnalyseTests(TestCase):
     def test_vue_eleve_parent_eleve_enseignant(self):
         r = self.get(self.parent, f"eleves/{self.ana.pk}/")
         self.assertEqual(r.status_code, 200, r.data)
-        self.assertEqual([(m["periode"], m["moyenne"]) for m in r.data["moyennes_generales"]], [("T1", 7.0), ("T2", 9.0)])
+        self.assertEqual([(m["periode"], m["moyenne"]) for m in r.data["moyennes_generales"]], [("T1", 14.0), ("T2", 18.0)])
+        # Année : (T1 + T2) / 2 = 16, PROVISOIRE (T3 sans note), jamais présentée comme officielle.
+        self.assertEqual(r.data["moyenne_annuelle"], {"valeur": 16.0, "statut": "provisoire", "provisoire": True,
+                                                      "disponibles": ["T1", "T2"], "manquants": ["T3"]})
         self.assertEqual(r.data["presences"]["appels"], 2)
         self.assertNotIn("listes", r.data)
         self.assertEqual(self.get(self.parent, f"eleves/{self.ben.pk}/").status_code, 404)

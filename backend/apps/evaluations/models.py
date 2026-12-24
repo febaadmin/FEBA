@@ -99,7 +99,9 @@ class Epreuve(models.Model):
     fermeture = models.DateTimeField()
     duree_minutes = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     tentatives_max = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
-    note_max = models.DecimalField(max_digits=6, decimal_places=2, default=20, validators=[MinValueValidator(1)])
+    # Échelle unique de FEBA (déc. 2026) : toute épreuve est notée sur 20.
+    note_max = models.DecimalField(max_digits=6, decimal_places=2, default=20,
+                                   validators=[MinValueValidator(20), MaxValueValidator(20)])
     seuil_reussite = models.DecimalField(max_digits=5, decimal_places=2, default=50,
                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
     politique = models.CharField(max_length=9, choices=POLITIQUES, default="meilleure")
@@ -120,7 +122,8 @@ class Epreuve(models.Model):
     class Meta:
         ordering = ["-ouverture"]
         indexes = [models.Index(fields=["school", "class_obj", "statut"], name="eval_e_classe_idx")]
-        constraints = [models.CheckConstraint(condition=Q(fermeture__gt=models.F("ouverture")), name="epreuve_dates_coherentes")]
+        constraints = [models.CheckConstraint(condition=Q(fermeture__gt=models.F("ouverture")), name="epreuve_dates_coherentes"),
+                       models.CheckConstraint(condition=Q(note_max=20), name="epreuve_note_sur_20")]
 
     def __str__(self):
         return self.titre

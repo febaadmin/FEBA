@@ -33,7 +33,7 @@ from reportlab.platypus import (
 from django.core.files.base import ContentFile
 
 from apps.schools.branding import branding_for
-# V8 — barème d'affichage par niveau (1..11 → /10, au-delà → /20)
+# Échelle unique sur 20 (déc. 2026) : plus aucun bulletin sur 10.
 from apps.grades.grading import (
     convert_average_for_scale, get_grading_scale, scale_label,
 )
@@ -101,16 +101,12 @@ def _fmt_scale(val, scale):
 
 
 def _fmt_note(val, scale):
-    """Note individuelle (stockée /20) exprimée dans le barème du bulletin.
-
-    Une décimale sur 20 (format historique), deux sur 10 pour ne pas perdre
-    de précision en divisant par deux (17,5/20 → 8,75/10).
-    """
+    """Note individuelle sur 20, telle qu'elle a été saisie : 17.5, 17.75, 12 (jamais
+    arrondie à une décimale : 17,75 imprimé « 17.8 » n'était pas la note donnée)."""
     if val is None:
         return '-'
-    converted = convert_average_for_scale(val, scale)
-    digits = 1 if Decimal(str(scale)) == Decimal('20') else 2
-    return f'{float(converted):.{digits}f}'
+    texte = f'{convert_average_for_scale(val, scale):.2f}'
+    return texte.rstrip('0').rstrip('.') if '.' in texte else texte
 
 
 def _fmt_scale_denom(val, scale):
@@ -317,8 +313,14 @@ def render_bulletin_pdf(student, period, school_year, *, comment=UNCHANGED, prev
     total_bulletins = nombre_bulletins(school_year, period) if period != 'annual' else 1
     recapitulatif = None
     if period != 'annual' and total_bulletins > 1:
+        res = Grade.resultat_trimestre(student, school_year, period)
         recapitulatif = {'bulletins': Grade.moyennes_bulletins(student, school_year, period),
-                         'trimestre': Grade.calculate_average(student, school_year, period)}
+                         'trimestre': res.arrondie, 'statut': res.statut}
+    elif period == 'annual':
+        # Bulletin annuel : (T1 + T2 + T3) / 3, signalé PROVISOIRE s'il manque un trimestre.
+        res = Grade.resultat_annuel(student, school_year)
+        recapitulatif = {'annuel': True, 'statut': res.statut, 'annee': res.arrondie,
+                         'trimestres': {t: Grade.calculate_average(student, school_year, t) for t in ('T1', 'T2', 'T3')}}
 
     # Copie DE TRAVAIL du bulletin : rien n'est enregistré avant que le PDF
     # soit construit.
@@ -853,16 +855,28 @@ def _add_stats_section(story, bilingual_data, class_stats, average, bulletin, pe
     ]))
     story.append(s_tbl)
     recap = getattr(bulletin, 'recapitulatif', None)
-    if recap:
+    if recap and recap.get('annuel'):
+        morceaux = [f"T{t[1]} : {_fmt_scale_denom(m, scale) if m is not None else 'pas de notes / no marks'}"
+                    for t, m in sorted(recap['trimestres'].items())]
+        etat = {'complet': '', 'provisoire': ' (PROVISOIRE / PROVISIONAL : trimestre manquant / missing term)',
+                'indisponible': ''}.get(recap['statut'], '')
+        valeur = _fmt_scale_denom(recap['annee'], scale) if recap['annee'] is not None else 'non calculable / not available'
+        story.append(Spacer(1, 0.1 * cm * sp))
+        story.append(P(
+            f'<b>Année / Year :</b> {" · ".join(morceaux)} · <b>Moyenne annuelle = (T1 + T2 + T3) / 3 : {valeur}{etat}</b>',
+            fontSize=max(7, 8 * _L()['font']), leading=max(8.5, 10 * _L()['font']),
+        ))
+    elif recap:
         # Trimestre à deux bulletins : moyenne de chaque bulletin et du trimestre,
         # calculée sur les bulletins qui ont des résultats (jamais un 0 d'office).
         morceaux = [f"Bulletin {n} : {_fmt_scale_denom(m, scale) if m is not None else 'pas encore de notes / no marks yet'}"
                     for n, m in sorted(recap['bulletins'].items())]
         trimestre = recap['trimestre']
+        etat = ' (provisoire / provisional)' if recap.get('statut') == 'provisoire' else ''
         story.append(Spacer(1, 0.1 * cm * sp))
         story.append(P(
             f'<b>Trimestre / Term :</b> {" · ".join(morceaux)} · <b>Moyenne du trimestre / Term average : '
-            f'{_fmt_scale_denom(trimestre, scale) if trimestre is not None else "non calculable / not available"}</b>',
+            f'{_fmt_scale_denom(trimestre, scale) if trimestre is not None else "non calculable / not available"}{etat}</b>',
             fontSize=max(7, 8 * _L()['font']), leading=max(8.5, 10 * _L()['font']),
         ))
     story.append(Spacer(1, 0.3 * cm * sp))
@@ -930,7 +944,7 @@ def _render_standard_once(buffer, student, period, school_year, subject_data,
         title='Bulletin de notes', author=palette.brand.display_name,
     )
     story = []
-    # V8 — barème d'affichage du bulletin selon le niveau (1..11 → /10).
+    # Échelle du bulletin : 20 pour tous les niveaux.
     scale = _student_scale(student)
 
     _add_header(story, student, period, school_year, palette,

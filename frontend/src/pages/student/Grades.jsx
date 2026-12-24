@@ -18,6 +18,7 @@ import { RadarChart, PolarGrid, PolarAngleAxis, Radar, ResponsiveContainer, Tool
 import { BLEU, useAnimation } from "../../theme/graphiques";
 import DetailBulletins from "../../components/grades/DetailBulletins";
 import { t } from "../../i18n";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 
 const NOTE_TYPE_BADGE = {
   devoir:        "bg-primary-50 text-primary",
@@ -74,10 +75,10 @@ export default function StudentGrades() {
   });
 
   const avgByPeriod = [
-    { period: "T1", avg: avgT1?.data?.average ?? null, bulletins: avgT1?.data?.bulletins },
-    { period: "T2", avg: avgT2?.data?.average ?? null, bulletins: avgT2?.data?.bulletins },
-    { period: "T3", avg: avgT3?.data?.average ?? null, bulletins: avgT3?.data?.bulletins },
-    { period: "Année", avg: avgAnnual?.data?.average ?? null },
+    { period: "T1", avg: avgT1?.data?.average ?? null, bulletins: avgT1?.data?.bulletins, etat: avgT1?.data },
+    { period: "T2", avg: avgT2?.data?.average ?? null, bulletins: avgT2?.data?.bulletins, etat: avgT2?.data },
+    { period: "T3", avg: avgT3?.data?.average ?? null, bulletins: avgT3?.data?.bulletins, etat: avgT3?.data },
+    { period: "Année", avg: avgAnnual?.data?.average ?? null, etat: avgAnnual?.data },
   ];
 
   // 4. Radar — moyennes par matière sur la période sélectionnée
@@ -126,13 +127,14 @@ export default function StudentGrades() {
 
       {/* Moyennes trimestrielles + annuelle (calculées côté serveur) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {avgByPeriod.map(({ period: p, avg, bulletins: parBulletin }) => (
+        {avgByPeriod.map(({ period: p, avg, bulletins: parBulletin, etat }) => (
           <div key={p} className="card text-center">
             <p className="text-xs font-medium text-slate-500 mb-1">{p}</p>
             <p className={`text-2xl font-bold ${avg !== null ? (parseFloat(avg) >= 10 ? "text-success" : "text-danger") : "text-slate-300"}`}>
               {avg !== null ? `${parseFloat(avg).toFixed(2)}/20` : "-"}
             </p>
             <DetailBulletins bulletins={parBulletin} className="mt-1" />
+            <MentionProvisoire statut={etat?.statut} manquants={etat?.manquants} className="mt-1" />
           </div>
         ))}
       </div>
