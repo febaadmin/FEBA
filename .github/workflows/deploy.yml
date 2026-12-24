@@ -22,7 +22,7 @@ jobs:
     needs: ci
     name: Deploy to Hetzner
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Configure SSH
@@ -109,6 +109,34 @@ jobs:
             exit 1
           fi
 
+          # Restic ne prouve pas à lui seul que la base ET les fichiers se restaurent (son contenu et
+          # sa restauration exigent root). Sauvegarde complète supplémentaire, RESTAURÉE dans des
+          # conteneurs jetables sans réseau et comparée à la production (tables, empreintes de
+          # contenu, SHA-256 de chaque fichier de media et private_media). Lecture seule sur la
+          # production ; le script vient du commit déployé ; un échec arrête tout avant remplacement.
+          echo "==> Sauvegarde complète vérifiée par restauration (PostgreSQL, media, private_media)"
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$DEPLOY_SHA" origin/main; then
+            echo "ERREUR : $DEPLOY_SHA n'appartient pas à origin/main."
+            exit 1
+          fi
+          racine=/opt/feba/sauvegardes-predeploiement
+          if ! mkdir -p "$racine" 2>/dev/null || [ ! -w "$racine" ]; then
+            racine="$HOME/feba-sauvegardes-predeploiement"
+            mkdir -p "$racine"
+          fi
+          chmod 700 "$racine"
+          sauvegarde="$racine/$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
+          script_verif="$(mktemp)"
+          git show "$DEPLOY_SHA:scripts/sauvegarde_verifiee.sh" >"$script_verif"
+          if ! DEST="$sauvegarde" bash "$script_verif" </dev/null; then
+            rm -f "$script_verif"
+            echo "ERREUR : sauvegarde ou restauration de contrôle en échec. Rien n'a été remplacé."
+            exit 1
+          fi
+          rm -f "$script_verif"
+          echo "Sauvegarde vérifiée conservée : $sauvegarde"
+
           echo "==> Récupération du code"
           # On déploie le commit TESTÉ, pas « origin/main » au moment de
           # l'exécution : un push arrivé pendant la CI aurait sinon été mis
@@ -121,6 +149,7 @@ jobs:
           previous_sha="$(git rev-parse HEAD)"
           echo "Version en service : $previous_sha → version déployée : $DEPLOY_SHA"
           echo "$previous_sha" > .previous_deploy_sha
+          echo "$sauvegarde" > .previous_deploy_backup
           git reset --hard "$DEPLOY_SHA"
 
           echo "==> Validation de Docker Compose"
