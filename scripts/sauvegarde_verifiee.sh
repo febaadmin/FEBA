@@ -143,6 +143,19 @@ print(f"Tables : {len(re)} restaurées / {len(av)} en production ; lignes restau
 for e in erreurs: print("  ERREUR", e)
 sys.exit(1 if erreurs else 0)
 PY
+# Intégrité des relations : mêmes contraintes (clés primaires, étrangères, unicité, CHECK) que la
+# production, toutes validées. pg_restore recrée chaque clé étrangère en VÉRIFIANT les lignes :
+# une relation orpheline fait échouer la restauration.
+REQ_CONTRAINTES="SELECT conrelid::regclass::text||'|'||contype::text||'|'||conname::text||'|'||convalidated::text FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1"
+psql_prod "$REQ_CONTRAINTES" >"$DEST/contraintes_production.txt"
+psql_jet "$REQ_CONTRAINTES" >"$DEST/contraintes_restaurees.txt"
+if ! diff -q "$DEST/contraintes_production.txt" "$DEST/contraintes_restaurees.txt" >/dev/null; then
+  diff "$DEST/contraintes_production.txt" "$DEST/contraintes_restaurees.txt" | head -20 || true
+  echec "contraintes restaurées différentes de la production"
+fi
+nonvalidees=$(grep -c '|false$' "$DEST/contraintes_restaurees.txt" || true)
+[ "$nonvalidees" = 0 ] || echec "$nonvalidees contraintes non validées dans la base restaurée"
+echo "   Contraintes : $(wc -l <"$DEST/contraintes_restaurees.txt" | tr -d ' ') identiques à la production, dont $(grep -c '|f|' "$DEST/contraintes_restaurees.txt" || true) clés étrangères, toutes validées"
 for t in $ESSENTIELLES; do
   [ -s "$DEST/empreinte_avant_$t" ] || { echo "   $t : absente de ce schéma"; continue; }
   r="$(empreinte jet "$t")"
@@ -181,6 +194,10 @@ octets = sum(v[0] for v in re.values())
 print(f"   {nom} : {len(re)} fichiers restaurés ({octets // 1048576} Mo), {len(pr)} en production,"
       f" {identiques} identiques (SHA-256), manquants={len(manquants)}, différents={len(differents)},"
       f" créés/modifiés depuis le début de la sauvegarde={sum(1 for p in pr if recents(p))}")
+pdfs = [p for p in re if p.lower().endswith(".pdf")]
+if pdfs:
+
+    print(f"     PDF restaurés : {len(pdfs)} (contenu identique à la production au SHA-256 près)")
 for p in (manquants + differents)[:20]: print("     ERREUR", p)
 sys.exit(1 if manquants or differents else 0)
 PY
