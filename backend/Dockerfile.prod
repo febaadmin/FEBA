@@ -8,7 +8,7 @@ ENV PYTHONFAULTHANDLER=1
 ENV DJANGO_ENV=prod
 
 RUN apt-get update && apt-get install -y \
-    gcc libpq-dev \
+    gcc patch libpq-dev \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 \
     libgdk-pixbuf-2.0-0 libffi-dev shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
@@ -31,9 +31,14 @@ WORKDIR /app
 # Requirements d'abord (cache Docker optimisé)
 COPY requirements/base.txt requirements/base.txt
 COPY requirements/prod.txt requirements/prod.txt
+# Correctif officiel Pillow GHSA-rr9w-vmjp-9cg9 (commit upstream f1d7ae17, PR #10641) appliqué
+# à Pillow 13.0.0 tant qu'aucune version officielle ne le contient (securite/pillow_ghsa_rr9w/).
+# La construction échoue si une empreinte ne correspond pas ou si le correctif est inopérant.
+COPY securite/pillow_ghsa_rr9w/ /tmp/pillow_ghsa_rr9w/
 RUN pip install --no-cache-dir -r requirements/prod.txt \
+    && sh /tmp/pillow_ghsa_rr9w/appliquer.sh && rm -rf /tmp/pillow_ghsa_rr9w \
     # Le compilateur ne sert qu'à l'installation : il ne reste pas dans le conteneur en service.
-    && apt-get purge -y --auto-remove gcc libffi-dev \
+    && apt-get purge -y --auto-remove gcc patch libffi-dev \
     && apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 # Utilisateur sans privilège : une faille d'exécution de code ne donne pas root dans le conteneur.

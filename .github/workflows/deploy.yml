@@ -199,6 +199,14 @@ jobs:
             exit 1
           fi
 
+          echo "==> Correctif Pillow GHSA-rr9w-vmjp-9cg9 présent dans la nouvelle image"
+          if ! compose run --rm --no-deps -T --entrypoint python backend-prod \
+              securite/pillow_ghsa_rr9w/verifier.py </dev/null; then
+            echo "ERREUR : la nouvelle image ne contient pas le correctif Pillow. Rien n'a été remplacé."
+            restore_previous
+            exit 1
+          fi
+
           echo "==> Contrôle de la configuration de production avec la nouvelle image"
           if ! compose run --rm --no-deps -T backend-prod \
               python manage.py production_preflight --network </dev/null; then
