@@ -29,6 +29,7 @@ import SearchableSelect from "../ui/SearchableSelect";
 import { appreciationPreview } from "../../utils/appreciation";
 import { useAppreciationScale } from "../../hooks/useAppreciationScale";
 import { normalizeGradeInput, isValidGrade } from "../../utils/gradeInput";
+import useBaremeEleve from "../../hooks/useBaremeEleve";
 import { t } from "../../i18n";
 
 const NOTE_TYPES = [
@@ -61,6 +62,9 @@ export default function BulkGradeModal({
   const [classFilter, setClassFilter] = useState("");
   const [studentId, setStudentId] = useState("");
   const [rows, setRows] = useState([emptyRow(periodDefault, bulletinDefault)]);
+  // Barème de l'élève choisi (20 par défaut, 10 si l'académie l'a choisi pour la
+  // maternelle ou le primaire) : les notes sont saisies dedans, le serveur les ramène sur 20.
+  const bareme = useBaremeEleve(studentId, schoolYearId);
   const [rowErrors, setRowErrors] = useState({}); // { index: { field: msg } }
   const [topError, setTopError] = useState("");
   // Barème de l'académie active (aperçu seulement : le serveur fait foi).
@@ -125,7 +129,7 @@ export default function BulkGradeModal({
       const e = {};
       if (!r.subject) e.subject = t("Matière obligatoire.");
       if (r.value === "" || r.value == null) e.value = t("Note obligatoire.");
-      else if (!isValidGrade(r.value)) e.value = t("Note entre 0 et 20.");
+      else if (!isValidGrade(r.value, bareme)) e.value = t("Note entre 0 et {b}.", { b: bareme });
       if (Object.keys(e).length) localErrors[i] = e;
     });
     if (Object.keys(localErrors).length) {
@@ -190,7 +194,7 @@ export default function BulkGradeModal({
 
         {/* En-tête des lignes (desktop) */}
         <div className="hidden lg:grid grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_1.1fr_1.2fr_auto] gap-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          <span>{t("Matière")}</span><span>{t("Période")}</span><span>{t("Bulletin")}</span><span>{t("Note /20")}</span>
+          <span>{t("Matière")}</span><span>{t("Période")}</span><span>{t("Bulletin")}</span><span data-testid="entete-bareme">{t("Note /{b}", { b: bareme })}</span>
           <span>{t("Type")}</span><span>{t("Appréciation")}</span><span></span>
         </div>
 
@@ -198,7 +202,7 @@ export default function BulkGradeModal({
         <div className="space-y-3">
           {rows.map((r, i) => {
             const err = rowErrors[i] || {};
-            const appr = appreciationPreview(r.value, appreciationScale);
+            const appr = appreciationPreview(r.value, appreciationScale, bareme);
             return (
               <div key={i}
                 className="lg:grid lg:grid-cols-[1.4fr_0.9fr_0.8fr_0.7fr_1.1fr_1.2fr_auto] lg:gap-2 lg:items-start
@@ -225,11 +229,11 @@ export default function BulkGradeModal({
                   {err.bulletin && <p className="text-xs text-red-600 mt-1">{err.bulletin}</p>}
                 </div>
                 <div>
-                  <span className="lg:hidden label">{t("Note /20")}</span>
+                  <span className="lg:hidden label">{t("Note /{b}", { b: bareme })}</span>
                   {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
                       flèches / compteurs ; la note tapée n'est jamais altérée. */}
                   <input type="text" inputMode="decimal" autoComplete="off" className={inputCls(err.value)}
-                    value={r.value} onChange={(e) => setRow(i, { value: normalizeGradeInput(e.target.value) })} placeholder="0–20" />
+                    value={r.value} onChange={(e) => setRow(i, { value: normalizeGradeInput(e.target.value) })} placeholder={`0–${bareme}`} />
                   {err.value && <p className="text-xs text-red-600 mt-1">{err.value}</p>}
                 </div>
                 <div>

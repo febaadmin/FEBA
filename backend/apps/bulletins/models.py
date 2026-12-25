@@ -43,6 +43,10 @@ class ConfigurationBulletins(models.Model):
     t1 = models.PositiveSmallIntegerField(default=2, choices=NUMEROS_BULLETIN)
     t2 = models.PositiveSmallIntegerField(default=2, choices=NUMEROS_BULLETIN)
     t3 = models.PositiveSmallIntegerField(default=1, choices=NUMEROS_BULLETIN)
+    # Barème des notes (déc. 2026) : 20 par défaut ; 10 seulement par choix volontaire,
+    # et seulement pour la maternelle et le primaire (voir apps.grades.bareme).
+    bareme_maternelle = models.PositiveSmallIntegerField(default=20, choices=[(20, "Sur 20"), (10, "Sur 10")])
+    bareme_primaire = models.PositiveSmallIntegerField(default=20, choices=[(20, "Sur 20"), (10, "Sur 10")])
     historique = models.JSONField(default=list, blank=True,
                                   help_text="Changements successifs : date, auteur, avant, après.")
     modifie_par = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
@@ -55,6 +59,8 @@ class ConfigurationBulletins(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(t1__in=(1, 2)) & models.Q(t2__in=(1, 2)) & models.Q(t3__in=(1, 2)),
                                    name="config_bulletins_1_ou_2"),
+            models.CheckConstraint(condition=models.Q(bareme_maternelle__in=(10, 20)) & models.Q(bareme_primaire__in=(10, 20)),
+                                   name="config_bareme_10_ou_20"),
         ]
 
     def __str__(self):
@@ -65,6 +71,9 @@ class ConfigurationBulletins(models.Model):
 
     def comme_dict(self):
         return {"T1": self.t1, "T2": self.t2, "T3": self.t3}
+
+    def baremes(self):
+        return {"maternelle": self.bareme_maternelle, "primaire": self.bareme_primaire}
 
 
 def nombre_bulletins(school_year, periode):
@@ -117,6 +126,11 @@ class Bulletin(models.Model):
         related_name="+",
     )
     average = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    #: Barème dans lequel le PDF a été IMPRIMÉ (10 ou 20). Vide : PDF antérieur au barème
+    #: configurable (déc. 2026) — la maternelle et le primaire y étaient imprimés sur 10.
+    bareme = models.PositiveSmallIntegerField(null=True, blank=True)
+    #: Moyenne générale telle qu'IMPRIMÉE dans ce barème (valeur exacte convertie une fois).
+    moyenne_imprimee = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     rank_in_class = models.PositiveIntegerField(null=True, blank=True)
     appreciation = models.CharField(max_length=100, blank=True)
 
@@ -139,11 +153,36 @@ class Bulletin(models.Model):
         return f"Bulletin {self.numero} - {self.get_period_display()}"
 
     @property
+    def bareme_actuel(self):
+        from apps.grades.bareme import bareme_eleve
+        return bareme_eleve(self.student, self.school_year)
+
+    @property
+    def bareme_perime(self):
+        """Vrai si le PDF n'a pas été imprimé dans le barème configuré aujourd'hui.
+
+        PDF antérieur au barème configurable (bareme vide) : périmé pour la maternelle et
+        le primaire (imprimés sur 10 par l'ancienne règle) si le barème actif est 20.
+        Le PDF n'est jamais remplacé automatiquement : il est signalé « à régénérer »,
+        et sa régénération conserve l'ancienne version (BulletinVersion).
+        """
+        if not self.pdf_file:
+            return False
+        actuel = self.bareme_actuel
+        if self.bareme is None:
+            from apps.grades.bareme import CYCLES_BAREME_10, classe_de_l_annee, cycle_de_la_classe
+            cycle = cycle_de_la_classe(classe_de_l_annee(self.student, self.school_year))
+            return cycle in CYCLES_BAREME_10 and actuel != 10
+        return self.bareme != actuel
+
+    @property
     def pdf_outdated(self):
         """Vrai si le PDF manque ou précède le dernier changement du commentaire ou d'une note."""
         if not self.pdf_file:
             return True
         if self.comment_updated_at and self.comment_updated_at > self.generated_at:
+            return True
+        if self.bareme_perime:
             return True
         from apps.grades.models import GradeHistory
         qs = GradeHistory.objects.filter(grade__student_id=self.student_id, grade__school_year_id=self.school_year_id,
@@ -169,6 +208,8 @@ class BulletinVersion(models.Model):
     generated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                      related_name="+")
     average = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
+    bareme = models.PositiveSmallIntegerField(null=True, blank=True)
+    moyenne_imprimee = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     general_comment = models.TextField(blank=True)
     replaced_at = models.DateTimeField(auto_now_add=True)
     replaced_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,

@@ -1381,15 +1381,22 @@ def schooling_facts(student, school_year):
 
     klass = _class_for(student, school_year) if school_year else None
     facts = {"class": klass, "level": getattr(klass, "level", None),
-             "average": None, "average_text": "", "mention": "", "scale": None}
+             "average": None, "average_text": "", "mention": "", "scale": None,
+             "average_status": None, "missing_terms": []}
     if school_year is None:
         return facts
-    average = Grade.calculate_annual_average(student, school_year)
+    # Moyenne annuelle = (T1 + T2 + T3) / 3 ; provisoire tant qu'un trimestre n'a pas de note.
+    annuel = Grade.resultat_annuel(student, school_year)
+    average = annuel.arrondie
     facts["average"] = average
+    facts["average_status"] = annuel.statut
+    facts["missing_terms"] = list(annuel.manquants)
     if average is not None and klass is not None:
-        scale = get_grading_scale(klass.level)
+        # Barème configuré par l'académie pour ce cycle et cette année (20 par défaut) ;
+        # conversion unique de la valeur exacte (pas d'arrondi intermédiaire).
+        scale = get_grading_scale(klass.level, school_year)
         facts["scale"] = scale
-        facts["average_text"] = format_average(average, scale)
+        facts["average_text"] = format_average(annuel.valeur, scale)
         facts["mention"] = appreciation_for(
             average, 20, academy=student.school, cycle=cycle_of_class(klass),
         ) or ""
@@ -1442,7 +1449,10 @@ def build_values(template, student, *, school_year=None, extra=None, number=""):
         "level_name": facts["level"].name if facts["level"] else "",
         "class_name": facts["class"].name if facts["class"] else "",
         "school_year": year.name if year else "",
-        "annual_average": facts["average_text"],
+        # Une moyenne annuelle provisoire n'est jamais imprimée comme officielle.
+        "annual_average": (f"{facts['average_text']} (provisoire)"
+                           if facts.get("average_status") == "provisoire" and facts["average_text"]
+                           else facts["average_text"]),
         "result_mention": facts["mention"],
         "award_date": award.strftime("%d/%m/%Y") if award else "",
         "issue_date": timezone.localdate().strftime("%d/%m/%Y"),
@@ -1491,11 +1501,16 @@ def eligibility_blockers(template, student, year, facts):
             return ["Aucune année scolaire en cours : la moyenne annuelle ne peut pas être "
                     "calculée."]
         if facts["class"] is None:
-            return [f"L'élève n'a pas de classe pour l'année {year.name} : son barème "
-                    f"(sur 10 ou sur 20) et sa moyenne ne peuvent pas être établis."]
+            return [f"L'élève n'a pas de classe pour l'année {year.name} : sa moyenne "
+                    f"ne peut pas être établie."]
         if facts["average"] is None:
             return [f"Aucune note enregistrée pour l'année {year.name} : la réussite ne peut "
                     f"pas être établie."]
+        if facts.get("average_status") == "provisoire":
+            manquants = ", ".join(f"trimestre {t[1]}" for t in facts.get("missing_terms") or [])
+            return [f"Moyenne annuelle provisoire ({facts['average_text']}) : {manquants} sans note. "
+                    f"La réussite ne peut être établie qu'avec la moyenne annuelle officielle "
+                    f"(T1 + T2 + T3) / 3."]
         if float(facts["average"]) < threshold:
             scale = facts["scale"] or 20
             return [f"Moyenne annuelle {facts['average_text']} inférieure au seuil requis "

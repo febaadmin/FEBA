@@ -1,13 +1,14 @@
 """
 Indicateurs du centre d'analyse, agrégés en base puis assemblés ici.
 
-Règles de calcul (identiques aux bulletins, `apps.grades.grading`) :
-- moyenne d'une matière pour un élève : moyenne arithmétique de ses notes
-  (toutes les évaluations pèsent 1, règle V8) ; une matière sans note ne vaut pas 0 ;
-- moyenne générale d'un élève : moyennes de matières pondérées par le coefficient
-  de la matière ;
-- calculs internes sur 20 ; affichage dans le barème du niveau (10 ou 20). Si la
-  sélection mélange les deux barèmes, l'affichage reste sur 20 et le signale ;
+Règles de calcul : CELLES DES BULLETINS, appliquées par le moteur unique
+`apps.grades.moteur` (aucune formule propre au centre d'analyse) :
+- moyenne d'une matière dans un bulletin : moyenne arithmétique de ses notes
+  (toutes les évaluations pèsent 1) ; une matière sans note ne vaut pas 0 ;
+- moyenne générale d'un bulletin : moyennes de matières pondérées par le coefficient ;
+- trimestre : moyenne des bulletins qui ont des notes ; année : moyenne des
+  trimestres T1, T2, T3 (chacun pèse pareil, l'examen n'entre pas dans l'année) ;
+- tout est sur 20, sans arrondi intermédiaire (sommes exactes en base) ;
 - réussite : moyenne ≥ seuil (50 % du barème par défaut, paramétrable) ;
 - niveaux de maîtrise : barème d'appréciations de l'académie (Paramètres).
 
@@ -19,7 +20,9 @@ from collections import defaultdict
 from decimal import Decimal
 from statistics import median, pstdev
 
-from django.db.models import Avg, Count, Q
+from apps.grades.moteur import TRIMESTRES, arrondi, moyenne, moyenne_ponderee, resultat_annuel
+
+from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce, TruncMonth
 
 VINGT = Decimal("20")
@@ -65,47 +68,96 @@ def notes(ctx, avec_periode=True):
     return qs
 
 
-def agreger(qs, *cles):
-    """Moyenne des notes (`moy`, sur 20) et nombre de notes (`n`) par groupe `cles`.
+def _brut(qs, *cles):
+    """Moyenne EXACTE de chaque (cles, matière, période, bulletin) : somme / nombre."""
+    for ligne in qs.values(*cles, "subject_id", "period", "bulletin").annotate(s=Sum("value"), n=Count("id")):
+        ligne["moy"] = Decimal(str(ligne["s"])) / ligne["n"]
+        yield ligne
 
-    Bulletins par trimestre (déc. 2026) : les notes de deux bulletins d'un même
-    trimestre ne sont JAMAIS mélangées. Chaque bulletin est moyenné séparément, puis
-    le trimestre prend la moyenne des bulletins qui ont des notes (comme le moteur
-    `Grade.calculate_average`). Les périodes sont ensuite combinées comme avant
-    (pondération par le nombre de notes) : avec un seul bulletin par trimestre, le
-    résultat est identique à l'ancien `values(...).annotate(moy=Avg("value"))`.
+
+def _valeur_periode(par_periode, periode):
+    """Valeur d'une période choisie, ou de l'année = moyenne des trimestres (moteur)."""
+    if periode:
+        return par_periode.get(periode)
+    return resultat_annuel({t: par_periode.get(t) for t in TRIMESTRES}).valeur
+
+
+def agreger(qs, *cles, periode=None):
+    """Moyenne d'une matière (`moy`, sur 20, exacte) et nombre de notes (`n`) par groupe `cles`.
+
+    `cles` contient `subject_id` (et éventuellement `period`). Règles du moteur :
+    bulletin = moyenne de ses notes ; trimestre = moyenne des bulletins qui ont des
+    notes. Sans `period` dans les clés : la période `periode` (filtre du contexte), ou,
+    sans période, l'année = moyenne des trimestres T1-T3 (chacun pèse 1, quel que soit
+    son nombre de notes ; l'examen n'entre pas dans l'année).
     """
     avec_periode = "period" in cles
-    groupes = list(cles) + ([] if avec_periode else ["period"])
-    brut = qs.values(*groupes, "bulletin").annotate(moy=Avg("value"), n=Count("id"))
-    periodes = {}
-    for ligne in brut:
-        k = tuple(ligne[c] for c in groupes)
-        g = periodes.setdefault(k, {"moys": [], "n": 0})
-        g["moys"].append(Decimal(ligne["moy"]))
-        g["n"] += ligne["n"]
+    autres = [c for c in cles if c not in ("period", "subject_id")]
+    groupes = defaultdict(lambda: {"bulletins": defaultdict(dict), "n": defaultdict(int), "ligne": None})
+    for l in _brut(qs, *autres):
+        k = tuple(l[c] for c in autres) + (l["subject_id"],)
+        g = groupes[k]
+        g["bulletins"][l["period"]][l["bulletin"]] = l["moy"]
+        g["n"][l["period"]] += l["n"]
+        g["ligne"] = {c: l[c] for c in autres} | {"subject_id": l["subject_id"]}
+    sortie = []
+    for g in groupes.values():
+        par_periode = {p: moyenne(b.values()) for p, b in g["bulletins"].items()}
+        if avec_periode:
+            sortie += [{**g["ligne"], "period": p, "moy": m, "n": g["n"][p]} for p, m in par_periode.items() if m is not None]
+            continue
+        m = _valeur_periode(par_periode, periode)
+        if m is not None:
+            sortie.append({**g["ligne"], "moy": m, "n": sum(g["n"][p] for p in ((periode,) if periode else TRIMESTRES))})
+    return sortie
+
+
+def generales_eleves(qs, periode=None):
+    """
+    {élève: {moyenne (sur 20, exacte), notes, classe, niveau}} — moyenne générale du
+    moteur : bulletin = moyennes de matières pondérées par le coefficient ; trimestre =
+    moyenne des bulletins notés ; sans période : année = moyenne de T1, T2, T3.
+    """
+    lignes = list(_brut(qs, "student_id", "classe_ref", "niveau_ref"))
+    coefs = {m.pk: (m.coefficient or 1) for m in _matieres({l["subject_id"] for l in lignes}).values()}
+    acc = defaultdict(lambda: {"b": defaultdict(lambda: defaultdict(list)), "n": defaultdict(int), "classe": None, "niveau": None})
+    for l in lignes:
+        a = acc[l["student_id"]]
+        a["b"][l["period"]][l["bulletin"]].append((l["moy"], coefs.get(l["subject_id"], 1)))
+        a["n"][l["period"]] += l["n"]
+        a["classe"], a["niveau"] = l["classe_ref"], l["niveau_ref"]
     sortie = {}
-    for k, g in periodes.items():
-        moy_p = sum(g["moys"]) / len(g["moys"])
-        cle = k if avec_periode else k[:-1]
-        o = sortie.setdefault(cle, {"somme": Decimal(0), "n": 0, "ligne": dict(zip(cles, cle))})
-        o["somme"] += moy_p * g["n"]
-        o["n"] += g["n"]
-    return [{**o["ligne"], "moy": o["somme"] / o["n"], "n": o["n"]} for o in sortie.values() if o["n"]]
+    for e, a in acc.items():
+        par_periode = {p: moyenne([moyenne_ponderee(paires) for paires in b.values()]) for p, b in a["b"].items()}
+        valeur = _valeur_periode(par_periode, periode)
+        if valeur is None:
+            continue
+        compte = a["n"][periode] if periode else sum(a["n"][t] for t in TRIMESTRES)
+        sortie[e] = {"moyenne": valeur, "notes": compte, "classe": a["classe"], "niveau": a["niveau"]}
+    return sortie
 
 
 class Bareme:
-    """Barème d'affichage de la sélection : 10 ou 20, ou 20 « mixte »."""
+    """Barème d'affichage d'une analyse (calculs toujours sur 20, apps.grades.bareme).
 
-    def __init__(self, niveaux_ids):
-        from apps.grades.grading import get_grading_scale
+    Tous les niveaux du périmètre ont le même barème configuré → ce barème (10 si
+    l'académie l'a choisi pour sa maternelle ou son primaire). Niveaux de barèmes
+    différents → 20, avec `bareme_mixte` : deux barèmes ne sont jamais mélangés dans une
+    même série de valeurs.
+    """
+
+    def __init__(self, niveaux_ids=None, annee=None):
+        from apps.grades.bareme import bareme_cycle
         from apps.schools.models import Level
-        baremes = {get_grading_scale(n) for n in Level.objects.filter(pk__in=[i for i in niveaux_ids if i])}
+        ids = {i for i in (niveaux_ids or ()) if i}
+        cycles = set(Level.objects.filter(pk__in=ids).values_list("cycle", flat=True)) if ids else set()
+        baremes = {bareme_cycle(annee, c) for c in cycles} or {20}
         self.mixte = len(baremes) > 1
-        self.valeur = baremes.pop() if len(baremes) == 1 else VINGT
+        self.valeur = Decimal(baremes.pop()) if not self.mixte else VINGT
 
     def aff(self, v20):
-        return None if v20 is None else _r(Decimal(v20) / VINGT * self.valeur)
+        from apps.grades.bareme import affichage_float
+        return affichage_float(v20, int(self.valeur))
 
     def dict(self):
         return {"bareme": int(self.valeur), "bareme_mixte": self.mixte}
@@ -114,21 +166,6 @@ class Bareme:
 def _matieres(ids):
     from apps.subjects.models import Subject
     return {s.pk: s for s in Subject.objects.filter(pk__in=ids)}
-
-
-def moyennes_eleves(lignes, matieres):
-    """{eleve: {moyenne (sur 20), notes, classe, niveau}} à partir des moyennes par matière."""
-    acc = defaultdict(lambda: {"somme": Decimal(0), "coef": 0, "notes": 0, "classe": None, "niveau": None})
-    for l in lignes:
-        matiere = matieres.get(l["subject_id"])
-        coef = (matiere.coefficient or 1) if matiere is not None else 1
-        a = acc[l["student_id"]]
-        a["somme"] += Decimal(l["moy"]) * coef
-        a["coef"] += coef
-        a["notes"] += l["n"]
-        a["classe"], a["niveau"] = l["classe_ref"], l["niveau_ref"]
-    return {e: {"moyenne": a["somme"] / a["coef"], "notes": a["notes"], "classe": a["classe"], "niveau": a["niveau"]}
-            for e, a in acc.items() if a["coef"]}
 
 
 def _stats(valeurs20, seuil20, bareme):
@@ -174,10 +211,8 @@ def resultats(ctx, params):
     seuil, min_eval = _seuil(params), _min_evaluations(params)
     seuil20 = seuil / 100 * VINGT
     qs = notes(ctx)
-    lignes = agreger(qs, "student_id", "subject_id", "classe_ref", "niveau_ref")
-    matieres = _matieres({l["subject_id"] for l in lignes})
-    eleves = moyennes_eleves(lignes, matieres)
-    bareme = Bareme({e["niveau"] for e in eleves.values()} | ({ctx.niveau.pk} if ctx.niveau else set()))
+    eleves = generales_eleves(qs, ctx.periode)
+    bareme = Bareme({e["niveau"] for e in eleves.values()} | ({ctx.niveau.pk} if ctx.niveau else set()), ctx.annee)
     valeurs = [e["moyenne"] for e in eleves.values()]
 
     # Répartition en tranches du barème d'affichage (5 tranches égales).
@@ -217,9 +252,9 @@ def resultats(ctx, params):
 
     # Progression : même sélection, toutes périodes.
     progression = []
-    toutes = agreger(notes(ctx, avec_periode=False), "student_id", "subject_id", "classe_ref", "niveau_ref", "period")
+    toutes = notes(ctx, avec_periode=False)
     for code in ("T1", "T2", "T3", "exam"):
-        par_p = moyennes_eleves([l for l in toutes if l["period"] == code], matieres | _matieres({l["subject_id"] for l in toutes}))
+        par_p = generales_eleves(toutes.filter(period=code), code)
         if par_p:
             v = [e["moyenne"] for e in par_p.values()]
             progression.append({"periode": code, "eleves_notes": len(v), "moyenne": bareme.aff(sum(v) / len(v)),
@@ -254,9 +289,9 @@ def resultats(ctx, params):
 def matieres(ctx, params):
     seuil = _seuil(params)
     seuil20 = seuil / 100 * VINGT
-    lignes = agreger(notes(ctx), "student_id", "subject_id", "niveau_ref")
+    lignes = agreger(notes(ctx), "student_id", "subject_id", "niveau_ref", periode=ctx.periode)
     infos = _matieres({l["subject_id"] for l in lignes})
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     par = defaultdict(list)
     for l in lignes:
         par[l["subject_id"]].append(l)
@@ -285,8 +320,8 @@ def enseignants(ctx, params):
     qs = notes(ctx)
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)       # un enseignant ne voit que ses propres lignes
-    lignes = agreger(qs, "teacher_id", "classe_ref", "subject_id", "student_id", "niveau_ref")
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    lignes = agreger(qs, "teacher_id", "classe_ref", "subject_id", "student_id", "niveau_ref", periode=ctx.periode)
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     profs = {t.pk: t.user.get_full_name() for t in Teacher.objects.filter(pk__in={l["teacher_id"] for l in lignes}).select_related("user")}
     classes = {c.pk: c.name for c in Class.objects.filter(pk__in={l["classe_ref"] for l in lignes})}
     infos = _matieres({l["subject_id"] for l in lignes})
@@ -415,28 +450,29 @@ def presences(ctx, du=None, au=None):
 # ── Vue personnelle d'un élève ──────────────────────────────────────────
 
 def eleve(ctx, eleve_obj):
-    from apps.grades.grading import get_grading_scale
     qs = notes(ctx, avec_periode=False).filter(student=eleve_obj)
     lignes = agreger(qs, "subject_id", "period")
     infos = _matieres({l["subject_id"] for l in lignes})
     niveau = getattr(eleve_obj.current_class, "level", None)
-    bareme = Bareme({getattr(niveau, "pk", None)})
+    bareme = Bareme({getattr(niveau, "pk", None)}, ctx.annee)
     par_matiere = defaultdict(dict)
     for l in lignes:
         par_matiere[l["subject_id"]][l["period"]] = {"moyenne": bareme.aff(l["moy"]), "notes": l["n"]}
-    generales = []
+    # Moyennes générales : celles du bulletin (moteur unique), par période puis l'année.
+    generales, exactes = [], {}
     for code in ("T1", "T2", "T3", "exam"):
-        ls = [l for l in lignes if l["period"] == code]
-        if ls:
-            somme = sum(Decimal(l["moy"]) * (getattr(infos.get(l["subject_id"]), "coefficient", 1) or 1) for l in ls)
-            coef = sum((getattr(infos.get(l["subject_id"]), "coefficient", 1) or 1) for l in ls)
-            generales.append({"periode": code, "moyenne": bareme.aff(somme / coef), "notes": sum(l["n"] for l in ls)})
+        g = generales_eleves(qs.filter(period=code), code).get(eleve_obj.pk)
+        if g:
+            exactes[code] = g["moyenne"]
+            generales.append({"periode": code, "moyenne": bareme.aff(g["moyenne"]), "notes": g["notes"]})
+    annuel = resultat_annuel({t: exactes.get(t) for t in TRIMESTRES})
     ctx.eleve = eleve_obj
     pres = presences(ctx)["synthese"]
     return {
         "eleve": {"id": eleve_obj.pk, "nom": eleve_obj.get_full_name(), "classe": getattr(eleve_obj.current_class, "name", None)},
         "annee": {"id": ctx.annee.pk, "nom": ctx.annee.name}, **bareme.dict(),
         "moyennes_generales": generales,
+        "moyenne_annuelle": {**annuel.pour_api(), "valeur": bareme.aff(annuel.valeur)},
         "matieres": sorted([{"id": sid, "nom": getattr(infos.get(sid), "name", "?"),
                              "coefficient": getattr(infos.get(sid), "coefficient", None), "periodes": p}
                             for sid, p in par_matiere.items()], key=lambda x: x["nom"]),
@@ -480,7 +516,7 @@ def matieres_detail(ctx, params):
     base = matieres(ctx, params)
     bareme = Bareme(set())
     bareme.valeur, bareme.mixte = Decimal(base["bareme"]), base["bareme_mixte"]
-    lignes = agreger(notes(ctx), "student_id", "subject_id")
+    lignes = agreger(notes(ctx), "student_id", "subject_id", periode=ctx.periode)
     par = defaultdict(list)
     for l in lignes:
         par[l["subject_id"]].append(l["moy"])
@@ -507,15 +543,12 @@ def classes_detail(ctx, params):
     from apps.students.models import StudentEnrollment
     seuil = _seuil(params)
     seuil20 = seuil / 100 * VINGT
-    lignes = agreger(notes(ctx), "student_id", "subject_id", "classe_ref", "niveau_ref")
-    matieres_infos = _matieres({l["subject_id"] for l in lignes})
-    eleves = moyennes_eleves(lignes, matieres_infos)
-    bareme = Bareme({e["niveau"] for e in eleves.values()})
-    toutes = agreger(notes(ctx, avec_periode=False), "student_id", "subject_id", "classe_ref", "niveau_ref", "period")
-    infos_toutes = matieres_infos | _matieres({l["subject_id"] for l in toutes})
+    eleves = generales_eleves(notes(ctx), ctx.periode)
+    bareme = Bareme({e["niveau"] for e in eleves.values()}, ctx.annee)
+    toutes = notes(ctx, avec_periode=False)
     evol = defaultdict(list)
     for p in PERIODES_ORDRE:
-        par_p = moyennes_eleves([l for l in toutes if l["period"] == p], infos_toutes)
+        par_p = generales_eleves(toutes.filter(period=p), p)
         groupes = defaultdict(list)
         for e in par_p.values():
             groupes[e["classe"]].append(e["moyenne"])
@@ -557,8 +590,8 @@ def enseignants_profils(ctx, params):
     qs = notes(ctx)
     if not ctx.est_personnel:
         qs = qs.filter(teacher__user=ctx.user)
-    lignes = agreger(qs, "teacher_id", "student_id", "subject_id", "classe_ref", "niveau_ref")
-    bareme = Bareme({l["niveau_ref"] for l in lignes})
+    lignes = agreger(qs, "teacher_id", "student_id", "subject_id", "classe_ref", "niveau_ref", periode=ctx.periode)
+    bareme = Bareme({l["niveau_ref"] for l in lignes}, ctx.annee)
     toutes = agreger((notes(ctx, avec_periode=False) if ctx.est_personnel else notes(ctx, avec_periode=False).filter(teacher__user=ctx.user)), "teacher_id", "student_id", "subject_id", "period")
     evol = _evolution(toutes, "teacher_id", bareme, seuil20)
     ids = {l["teacher_id"] for l in lignes}
@@ -631,8 +664,7 @@ def vue_ensemble(ctx, params):
         limites.append({"texte": "{n} élève(s) actif(s) sans inscription pour cette année ne sont pas comptés dans les effectifs.",
                         "params": {"n": eff["actifs_sans_inscription"]}})
     noms = {x["id"]: x["nom"] for x in m["matieres"]}
-    lignes = agreger(notes(ctx), "student_id", "subject_id", "classe_ref", "niveau_ref")
-    eleves = moyennes_eleves(lignes, _matieres({l["subject_id"] for l in lignes}))
+    eleves = generales_eleves(notes(ctx), ctx.periode)
     a_accompagner = sum(1 for e in eleves.values() if e["moyenne"] < seuil20)
     return {
         "filtres": ctx.actifs, "annee": eff["annee"], "bareme": r["bareme"], "bareme_mixte": r["bareme_mixte"],

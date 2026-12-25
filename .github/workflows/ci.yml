@@ -344,12 +344,18 @@ jobs:
         with:
           node-version: "20"
       - name: pip-audit (dépendances de production)
+        # Les deux audits s'exécutent toujours ; l'étape échoue si l'un des deux échoue.
         run: |
           python -m pip install --quiet pip-audit
-          pip-audit -r backend/requirements/base.txt --progress-spinner off
           grep -v '^-r' backend/requirements/prod.txt > /tmp/prod.txt
-          pip-audit -r /tmp/prod.txt --progress-spinner off
+          rc=0
+          pip-audit -r backend/requirements/base.txt --progress-spinner off || rc=1
+          pip-audit -r /tmp/prod.txt --progress-spinner off || rc=1
+          exit $rc
       - name: npm audit (dépendances livrées, sévérité haute ou critique)
+        # S'exécute même si pip-audit a échoué, pour que chaque contrôle donne son résultat.
+        # Le job reste en échec si l'un des deux contrôles échoue.
+        if: ${{ !cancelled() }}
         working-directory: frontend
         run: npm audit --omit=dev --audit-level=high
 

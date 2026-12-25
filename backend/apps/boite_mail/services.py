@@ -5,6 +5,7 @@ Règle : une action modifie D'ABORD la boîte réelle (IMAP) ; la copie locale n
 à jour que si le fournisseur a accepté. Un échec chez le fournisseur n'est jamais
 présenté comme une réussite.
 """
+import imaplib
 import logging
 import re
 
@@ -58,7 +59,22 @@ def _deplacer(m, msg, cible_imap):
 
 
 def appliquer(user, msg, action):
-    """Applique l'action chez le fournisseur puis dans la copie locale."""
+    """Applique l'action chez le fournisseur puis dans la copie locale.
+
+    ERR-666A12 : une commande IMAP refusée ou une connexion coupée APRÈS l'ouverture
+    (imaplib.IMAP4.error / abort, OSError) remontait telle quelle en erreur 500. Elle
+    devient BoiteIndisponible (réponse 503 explicite), sans rien modifier en local :
+    la copie locale n'est mise à jour qu'après l'accord du fournisseur.
+    """
+    try:
+        return _appliquer(user, msg, action)
+    except (imaplib.IMAP4.error, OSError) as exc:
+        logger.warning("Boîte contact : action %s refusée par le fournisseur (%s).", action, type(exc).__name__)
+        raise BoiteIndisponible("Le fournisseur de messagerie a refusé l'opération ou la connexion a été coupée. "
+                                "Réessayez dans un instant.") from exc
+
+
+def _appliquer(user, msg, action):
     if action not in ACTIONS:
         raise ActionRefusee("Action inconnue.")
     d = droits(user)
@@ -98,7 +114,9 @@ def appliquer(user, msg, action):
             cible = MessageMail.ARCHIVES
             if cible not in carte:
                 nom = "INBOX.Archive"
-                m.create(f'"{nom}"')
+                typ, _ = m.create(f'"{nom}"')
+                if typ != "OK":
+                    raise BoiteIndisponible("Le fournisseur a refusé la création du dossier « Archives ».")
                 carte[cible] = nom
         elif action == "corbeille":
             cible = MessageMail.CORBEILLE

@@ -339,14 +339,24 @@ class TransfertTests(Base):
         self.client.post(f"/api/evaluations/epreuves/{self.epreuve.pk}/transferer/", {}, format="json")
         self.assertEqual(TransfertNote.objects.get().grade.bulletin, 2)
 
-    def test_note_sur_20_quelle_que_soit_l_echelle(self):
-        Epreuve.objects.filter(pk=self.epreuve.pk).update(note_max=100)
-        self.epreuve.refresh_from_db()
+    def test_note_sur_20_resultat_et_transfert(self):
+        # Échelle unique (déc. 2026) : le résultat de l'épreuve ET la note transférée sont sur 20.
         t = self.passer_et_valider(bonne=False)
-        self.assertEqual(t.note_echelle, Decimal("60.00"))
+        self.assertEqual(t.note_echelle, Decimal("12.00"))            # 60 % → 12/20
         self.en(self.admin)
         self.client.post(f"/api/evaluations/epreuves/{self.epreuve.pk}/transferer/", {}, format="json")
         self.assertEqual(TransfertNote.objects.get().grade.value, Decimal("12.00"))
+
+    def test_note_maximale_autre_que_20_refusee(self):
+        from django.db import IntegrityError, transaction
+        self.en(self.admin)
+        r = self.client.patch(f"/api/evaluations/epreuves/{self.epreuve.pk}/", {"note_max": "10"}, format="json")
+        self.assertEqual(r.status_code, 400, r.data)
+        self.assertIn("sur 20", str(r.data["note_max"]))
+        ok = self.client.patch(f"/api/evaluations/epreuves/{self.epreuve.pk}/", {"note_max": "20"}, format="json")
+        self.assertNotIn("note_max", ok.data, ok.data)                  # 20 n'est jamais refusé
+        with self.assertRaises(IntegrityError), transaction.atomic():     # garde ultime en base
+            Epreuve.objects.filter(pk=self.epreuve.pk).update(note_max=100)
 
     def test_quiz_ne_produit_pas_de_note(self):
         Epreuve.objects.filter(pk=self.epreuve.pk).update(produit_note=False)

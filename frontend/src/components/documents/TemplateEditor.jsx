@@ -252,7 +252,7 @@ export default function TemplateEditor({ template, catalog, rules, onClose }) {
             {options.eligibility?.rule === "annual_average" && (
               <label className="block">
                 <span className="block text-xs text-slate-500 mb-0.5">
-                  {t("Moyenne minimale, sur 20 (convertie sur 10 pour le primaire)")}
+                  {t("Moyenne annuelle minimale, sur 20")}
                 </span>
                 <input type="number" min="0" max="20" step="0.25" className="input"
                        value={options.eligibility.min_average ?? 10}

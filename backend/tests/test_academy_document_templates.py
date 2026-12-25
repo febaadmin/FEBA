@@ -29,6 +29,7 @@ from apps.documents import academy_templates as uploads
 from apps.documents.models import (
     AcademyDocumentTemplate, DocumentNumberSequence, GeneratedDocument,
 )
+from apps.grades.models import Grade
 from apps.schools.models import School
 from apps.students.models import Student, StudentEnrollment
 from tests.academy_fixtures import build_academy
@@ -688,8 +689,17 @@ class GenerationTests(TemplateTestBase):
 
 class EligibilityTests(TemplateTestBase):
 
+    def completer_l_annee(self, *academies):
+        """Mêmes notes aux T2 et T3 qu'au T1 : année complète, moyenne annuelle inchangée."""
+        for ac in academies:
+            for g in list(ac.student.grades.filter(period="T1")):
+                for periode in ("T2", "T3"):
+                    Grade.objects.create(student=g.student, subject=g.subject, school_year=g.school_year, teacher=g.teacher,
+                                         period=periode, value=g.value, enrollment=g.enrollment)
+
     def test_diplome_sur_moyenne_annuelle(self):
-        # A : (16×2 + 12) / 3 = 14,67/20 ; B : (8×2 + 6) / 3 = 7,33/20.
+        # A : (16×2 + 12) / 3 = 14,67/20 ; B : (8×2 + 6) / 3 = 7,33/20 — sur une année COMPLÈTE.
+        self.completer_l_annee(self.A, self.B)
         options = {"eligibility": {"rule": "annual_average", "min_average": 10}}
         fields = LANDSCAPE_FIELDS + [
             {"name": "result_mention", "x_mm": 40, "y_mm": 125, "width_mm": 120, "height_mm": 10},
@@ -712,7 +722,19 @@ class EligibilityTests(TemplateTestBase):
         self.assertIn("inférieure au seuil", refused.data["detail"])
         self.assertEqual(GeneratedDocument.objects.count(), before)
         # Les notes ne sont pas touchées pour rendre la délivrance possible.
-        self.assertEqual(sorted(float(g.value) for g in self.B.student.grades.all()), [6.0, 8.0])
+        self.assertEqual(sorted(float(g.value) for g in self.B.student.grades.all()), [6.0, 6.0, 6.0, 8.0, 8.0, 8.0])
+
+    def test_diplome_refuse_sur_une_moyenne_annuelle_provisoire(self):
+        # Seul le T1 est noté : 14,67/20 n'est qu'une moyenne PROVISOIRE (T2 et T3 manquants) ;
+        # la réussite ne peut pas être établie, même au-dessus du seuil.
+        self.ready_template(self.A, "diploma", png_bytes(RED), "d.png", "image/png", LANDSCAPE_FIELDS,
+                            options={"eligibility": {"rule": "annual_average", "min_average": 10}})
+        before = GeneratedDocument.objects.count()
+        response, _ = self.produce(self.A, "diploma")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("provisoire", response.data["detail"])
+        self.assertIn("trimestre 2, trimestre 3", response.data["detail"])
+        self.assertEqual(GeneratedDocument.objects.count(), before)
 
     def test_diplome_sans_note_refuse(self):
         self.A.student.grades.all().delete()

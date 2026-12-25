@@ -9,9 +9,9 @@ set -euo pipefail
 
 SOURCE_ENV="${SOURCE_ENV:-/opt/feba/scripts/backup-local-restic.sh}"
 PROD_PG="${PROD_PG:-feba_postgres_prod}"
-PROD_MEDIA="${PROD_MEDIA:-feba_backend_prod:/app/media}"
+PROD_BACKEND="${PROD_BACKEND:-feba_backend_prod}"
 JETON="$(date -u +%Y%m%dT%H%M%SZ)"
-DOSSIER="/var/tmp/feba-restauration-$JETON"
+DOSSIER="${RACINE_TMP:-/var/tmp}/feba-restauration-$JETON"
 CONTENEUR="feba-restauration-$JETON"
 RAPPORT="/root/feba-restauration-$JETON.txt"
 
@@ -29,8 +29,8 @@ export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_REPOSITORY_FILE RESTIC_PASS
   echo "Dépôt Restic introuvable dans $SOURCE_ENV : indiquez RESTIC_REPOSITORY et RESTIC_PASSWORD_FILE."; exit 3; }
 
 exec > >(tee "$RAPPORT") 2>&1
-LIBRE=$(df --output=avail -BG /var/tmp | tail -1 | tr -dc 0-9)
-echo "== Espace libre /var/tmp : ${LIBRE} Go"
+LIBRE=$(df --output=avail -BG "${RACINE_TMP:-/var/tmp}" | tail -1 | tr -dc 0-9)
+echo "== Espace libre ${RACINE_TMP:-/var/tmp} : ${LIBRE} Go"
 [ "$LIBRE" -ge 10 ] || { echo "Moins de 10 Go libres : arrêt."; exit 4; }
 
 echo "== Contrôle du dépôt (5 % des données)"
@@ -49,7 +49,11 @@ echo "== Dump : $(basename "$DUMP") ($(du -h "$DUMP" | cut -f1))"
 IMAGE=$(docker inspect --format '{{.Config.Image}}' "$PROD_PG")
 docker run -d --name "$CONTENEUR" --network none -e POSTGRES_PASSWORD=jetable -e POSTGRES_DB=feba_prod \
   -e POSTGRES_USER=feba_user "$IMAGE" >/dev/null
-for _ in $(seq 1 60); do docker exec "$CONTENEUR" pg_isready -U feba_user -d feba_prod >/dev/null 2>&1 && break; sleep 2; done
+# Attente sur TCP local : pendant l'initialisation, l'image lance un serveur temporaire joignable
+# seulement par le socket ; pg_isready sur le socket répondait donc « prêt » trop tôt.
+PRET=0
+for _ in $(seq 1 90); do docker exec "$CONTENEUR" pg_isready -h 127.0.0.1 -U feba_user -d feba_prod >/dev/null 2>&1 && { PRET=1; break; }; sleep 2; done
+[ "$PRET" = 1 ] || { echo "PostgreSQL jetable non démarré"; exit 8; }
 
 echo "== Chargement dans le conteneur jetable"
 case "$DUMP" in
@@ -58,22 +62,70 @@ case "$DUMP" in
   *)      docker exec -i "$CONTENEUR" psql -q -v ON_ERROR_STOP=1 -U feba_user -d feba_prod <"$DUMP" >/dev/null ;;
 esac
 
-REQUETE="SELECT 'SELECT '''||tablename||''' t, count(*) n FROM public.\"'||tablename||'\"' FROM pg_tables WHERE schemaname='public' ORDER BY 1"
-compter() { # conteneur → « table nombre »
-  docker exec "$1" sh -c "psql -At -U feba_user -d feba_prod -c \"$REQUETE\" | sed 's/\$/;/' | psql -At -F ' ' -U feba_user -d feba_prod"
+# Requête envoyée sur l'entrée standard : aucun guillemet ne transite par « sh -c ».
+REQUETE="SELECT 'SELECT '''||tablename||''', count(*) FROM public.\"'||tablename||'\";' FROM pg_tables WHERE schemaname='public' ORDER BY 1"
+compter() { # conteneur → « table nombre » triés
+  local q
+  q=$(docker exec -i "$1" psql -X -At -v ON_ERROR_STOP=1 -U feba_user -d feba_prod <<<"$REQUETE")
+  docker exec -i "$1" psql -X -At -F ' ' -v ON_ERROR_STOP=1 -U feba_user -d feba_prod <<<"$q" | sort
 }
-compter "$CONTENEUR" | sort >"$DOSSIER/restauree.txt"
-compter "$PROD_PG" | sort >"$DOSSIER/production.txt"
+compter "$CONTENEUR" >"$DOSSIER/restauree.txt"
+compter "$PROD_PG" >"$DOSSIER/production.txt"
 
-echo "== Tables restaurées : $(wc -l <"$DOSSIER/restauree.txt") ; en production : $(wc -l <"$DOSSIER/production.txt")"
+NR=$(wc -l <"$DOSSIER/restauree.txt" | tr -d ' '); NP=$(wc -l <"$DOSSIER/production.txt" | tr -d ' ')
+echo "== Tables restaurées : $NR ; en production : $NP"
 for t in accounts_customuser students_student grades_grade payments_payment bulletins_bulletin; do
   echo "   $t restaurée=$(grep "^$t " "$DOSSIER/restauree.txt" | cut -d' ' -f2) production=$(grep "^$t " "$DOSSIER/production.txt" | cut -d' ' -f2)"
 done
-echo "== Tables différentes (écarts normaux : écritures depuis la sauvegarde)"
+echo "== Tables dont le nombre de lignes diffère (écarts normaux : écritures depuis la sauvegarde)"
 diff "$DOSSIER/restauree.txt" "$DOSSIER/production.txt" | grep '^[<>]' | head -40 || true
+BASE_KO=0
+[ "$NR" -gt 0 ] || { echo "ERREUR : aucune table restaurée"; BASE_KO=1; }
+manque=$(comm -13 <(cut -d' ' -f1 "$DOSSIER/restauree.txt") <(cut -d' ' -f1 "$DOSSIER/production.txt"))
+[ -z "$manque" ] || { echo "ERREUR : tables absentes de la sauvegarde : $manque"; BASE_KO=1; }
+vides=$(join "$DOSSIER/restauree.txt" "$DOSSIER/production.txt" | awk '$2==0 && $3>0 {print $1}')
+[ -z "$vides" ] || { echo "ERREUR : tables vides dans la sauvegarde mais pas en production : $vides"; BASE_KO=1; }
 
-echo "== Médias restaurés"
-for d in bulletins receipts students user_files; do
-  echo "   $d instantané=$(find "$DOSSIER" -type f -path "*/media/$d/*" | wc -l) production=$(docker exec "${PROD_MEDIA%%:*}" sh -c "find ${PROD_MEDIA#*:}/$d -type f 2>/dev/null | wc -l")"
+echo "== Fichiers restaurés (media ET private_media), comparés par SHA-256 à la production"
+# Les bulletins, reçus, dossiers élèves, diplômes et gabarits sont dans /app/private_media.
+OUTILS=$(docker inspect --format '{{.Config.Image}}' "$PROD_BACKEND")
+MANIFESTE='import hashlib,os,sys
+r=sys.argv[1]
+for d,_,fs in os.walk(r):
+    for f in fs:
+        p=os.path.join(d,f)
+        if os.path.isfile(p) and not os.path.islink(p):
+            h=hashlib.sha256(open(p,"rb").read()).hexdigest(); print("%s\t%d\t%s"%(os.path.relpath(p,r),int(os.stat(p).st_mtime),h))'
+DATE_INSTANTANE=$(restic snapshots --latest 1 --json | python3 -c 'import json,sys,datetime; print(int(datetime.datetime.fromisoformat(json.load(sys.stdin)[-1]["time"][:19]).replace(tzinfo=datetime.timezone.utc).timestamp()))')
+NON_COUVERT=0
+for nom in media private_media; do
+  vol=$(docker inspect --format "{{range .Mounts}}{{if eq .Destination \"/app/$nom\"}}{{.Name}}{{end}}{{end}}" "$PROD_BACKEND")
+  # Le plus grand dossier « $nom » de l'instantané (structure du dépôt non supposée).
+  src=$(find "$DOSSIER" -type d -name "$nom" -prune 2>/dev/null | while read -r d; do echo "$(find "$d" -type f | wc -l) $d"; done | sort -n | tail -1 | cut -d' ' -f2-)
+  if [ -z "$src" ] || [ -z "$vol" ]; then
+    echo "   $nom : NON COUVERT par l'instantané Restic"; NON_COUVERT=1; continue
+  fi
+  docker run --rm --network none --user 0 -v "$src:/src:ro" --entrypoint python3 "$OUTILS" -c "$MANIFESTE" /src </dev/null | sort >"$DOSSIER/$nom.restaure"
+  docker run --rm --network none --user 0 -v "$vol:/src:ro" --entrypoint python3 "$OUTILS" -c "$MANIFESTE" /src </dev/null | sort >"$DOSSIER/$nom.production"
+  python3 - "$DOSSIER/$nom.restaure" "$DOSSIER/$nom.production" "$DATE_INSTANTANE" "$nom" <<'PY' || NON_COUVERT=1
+import sys
+lire = lambda f: {l.split("\t")[0]: l.split("\t")[1:] for l in open(f).read().split("\n") if l}
+re, pr, t0, nom = lire(sys.argv[1]), lire(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+anciens = [p for p in pr if int(pr[p][0]) < t0]
+manquants = [p for p in anciens if p not in re]
+differents = [p for p in anciens if p in re and re[p][1] != pr[p][1]]
+print(f"   {nom} : instantané={len(re)} production={len(pr)} (dont {len(anciens)} antérieurs à l'instantané) ;"
+      f" identiques={sum(1 for p in anciens if p in re and re[p][1] == pr[p][1])} manquants={len(manquants)} différents={len(differents)}")
+for p in (manquants + differents)[:20]: print("     ERREUR", p)
+sys.exit(1 if manquants or differents else 0)
+PY
 done
-echo "== Terminé. Rapport : $RAPPORT. Nettoyage du dossier et du conteneur jetables."
+if [ "$BASE_KO" = 1 ]; then
+  echo "== RÉSULTAT : base restaurée NON conforme (voir ci-dessus). Rapport : $RAPPORT"
+  exit 7
+fi
+if [ "$NON_COUVERT" = 1 ]; then
+  echo "== RÉSULTAT : fichiers NON couverts ou NON conformes par Restic (voir ci-dessus). Rapport : $RAPPORT"
+  exit 6
+fi
+echo "== RÉSULTAT : base ET fichiers restaurés depuis Restic et conformes. Rapport : $RAPPORT. Nettoyage des éléments jetables."

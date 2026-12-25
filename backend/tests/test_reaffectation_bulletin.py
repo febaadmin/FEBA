@@ -118,11 +118,11 @@ class CalculsApresDeplacementTests(ReaffectationBase):
     def test_pdf_du_bulletin_quitte_et_du_bulletin_rejoint_perimes(self):
         passe = timezone.now() - timedelta(days=1)
         b1 = Bulletin.objects.create(student=self.student, school_year=self.year, period="T1", numero=1,
-                                     pdf_file="bulletins/b1.pdf", generated_at=passe)
+                                     pdf_file="bulletins/b1.pdf", generated_at=passe, bareme=20)
         b2 = Bulletin.objects.create(student=self.student, school_year=self.year, period="T1", numero=2,
-                                     pdf_file="bulletins/b2.pdf", generated_at=passe)
+                                     pdf_file="bulletins/b2.pdf", generated_at=passe, bareme=20)
         t2 = Bulletin.objects.create(student=self.student, school_year=self.year, period="T2", numero=1,
-                                     pdf_file="bulletins/t2.pdf", generated_at=passe)
+                                     pdf_file="bulletins/t2.pdf", generated_at=passe, bareme=20)
         self.assertEqual((b1.pdf_outdated, b2.pdf_outdated), (False, False))
         self.patch(self.admin, self.n18, {"bulletin": 2})
         self.assertEqual((b1.pdf_outdated, b2.pdf_outdated, t2.pdf_outdated), (True, True, False))
@@ -225,7 +225,9 @@ class MigrationDesAnciennesNotesTests(TransactionTestCase):
     """Tests 1, 2, 3 et 13 : notes créées AVANT la colonne `bulletin` (état grades/0014)."""
 
     avant = [("grades", "0014_alter_grade_note_coefficient")]
-    apres = [("grades", "0016_historique_bulletin")]
+    # Jusqu'à la DERNIÈRE migration des notes : la lecture qui suit passe par le modèle
+    # actuel (0017 et 0018 ne modifient aucune valeur : contrainte 0-20, barème d'origine 20).
+    apres = [("grades", "0018_bareme_saisie")]
 
     def tearDown(self):
         executor = MigrationExecutor(connection)

@@ -9,11 +9,51 @@ from apps.core.academy_serializers import (
 )
 
 
+def _memo_bareme(context):
+    from .bareme import MemoBareme
+    if context is None:
+        return MemoBareme()
+    return context.setdefault("_memo_bareme", MemoBareme())
+
+
+class _ListeAvecBaremes(serializers.ListSerializer):
+    """Liste de notes (ou d'historiques) : barèmes résolus d'un coup, pas de N+1."""
+    attribut_note = None
+
+    def to_representation(self, data):
+        items = list(data.all() if hasattr(data, "all") else data)
+        note = (lambda o: getattr(o, self.attribut_note, None)) if self.attribut_note else (lambda o: o)
+        _memo_bareme(self.context).precharger([note(o) for o in items])
+        return super().to_representation(items)
+
+
+class _ListeNotes(_ListeAvecBaremes):
+    attribut_note = None
+
+
+class _ListeHistoriques(_ListeAvecBaremes):
+    attribut_note = "grade"
+
+
 class GradeHistorySerializer(serializers.ModelSerializer):
+    """Historique : anciennes et nouvelles valeurs restituées dans le barème actif de la
+    note (enregistrées sur 20), comme la note elle-même."""
     changed_by_name = serializers.SerializerMethodField()
+
+    def to_representation(self, obj):
+        from .bareme import affichage_float
+        data = super().to_representation(obj)
+        grade = obj.grade
+        bareme = _memo_bareme(self.context).eleve(grade.student, grade.school_year)
+        for champ in ("old_value", "new_value"):
+            v = getattr(obj, champ)
+            data[champ] = None if v is None else f"{affichage_float(v, bareme):.2f}"
+        data["bareme"] = bareme
+        return data
 
     class Meta:
         model = GradeHistory
+        list_serializer_class = _ListeHistoriques
         fields = ['id', 'grade', 'changed_by', 'changed_by_name', 'old_value',
                   'new_value', 'old_comment', 'new_comment', 'justification',
                   'old_period', 'old_bulletin', 'new_period', 'new_bulletin',
@@ -52,9 +92,15 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
     # Justification saisie lors de la suppression (export « Notes supprimées » : la colonne
     # était toujours vide, le champ n'existait pas).
     deleted_justification = serializers.SerializerMethodField()
+    # Saisie dans le barème actif : bornes vérifiées dans validate() (0 → 10 ou 20).
+    value = serializers.DecimalField(max_digits=5, decimal_places=2, error_messages={
+        "invalid": "La note doit être numérique.",
+        "max_decimal_places": "Deux décimales au plus.",
+        "max_digits": "La note dépasse le barème."})
 
     class Meta:
         model = Grade
+        list_serializer_class = _ListeNotes
         # V8 : note_coefficient est imposé à 1 par le backend — jamais saisi.
         read_only_fields = ['note_coefficient']
         fields = [
@@ -67,12 +113,45 @@ class GradeSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeMixi
             'letter', 'meaning', 'appreciation',
             'is_deleted', 'deleted_at', 'deleted_by', 'deleted_by_name', 'deleted_justification',
             'created_at', 'updated_at',
-            'history',
+            'history', 'bareme_saisie',
         ] + ACADEMY_FIELDS + STUDENT_AGE_FIELDS
+        extra_kwargs = {'bareme_saisie': {'read_only': True}}
+
+    # ── Barème (apps.grades.bareme) ─────────────────────────────────────────────
+    # `value` est échangé DANS LE BARÈME ACTIF de l'élève pour l'année (20 par défaut,
+    # 10 si l'académie l'a choisi pour sa maternelle ou son primaire) : saisie et
+    # restitution symétriques, le frontend n'effectue aucune conversion. La valeur
+    # enregistrée reste sur 20 (`valeur_sur_20`) ; `bareme` indique le barème actif.
+
+    def _annee_de(self, attrs, student):
+        year = attrs.get("school_year") or getattr(self.instance, "school_year", None)
+        if year is None and student is not None:
+            from apps.schools.models import SchoolYear
+            year = SchoolYear.objects.filter(school=student.school, is_current=True).first()
+        return year
+
+    def to_representation(self, obj):
+        from .bareme import affichage_float
+        data = super().to_representation(obj)
+        bareme = _memo_bareme(self.context).eleve(obj.student, obj.school_year)
+        data["valeur_sur_20"] = f"{obj.value:.2f}" if obj.value is not None else None
+        data["value"] = None if obj.value is None else f"{affichage_float(obj.value, bareme):.2f}"
+        data["bareme"] = bareme
+        return data
 
     def validate(self, attrs):
-        """Programme linguistique de l'académie, parcours de la classe, bulletin activé."""
+        """Programme linguistique de l'académie, parcours de la classe, bulletin activé,
+        note dans le barème actif (convertie une seule fois sur 20)."""
         attrs = super().validate(attrs)
+        if "value" in attrs:
+            from .bareme import SaisieInvalide, normaliser_saisie
+            student = attrs.get("student") or getattr(self.instance, "student", None)
+            bareme = _memo_bareme(self.context).eleve(student, self._annee_de(attrs, student))
+            try:
+                attrs["value"] = normaliser_saisie(attrs["value"], bareme)
+            except SaisieInvalide as exc:
+                raise serializers.ValidationError({"value": [str(exc)]})
+            attrs["bareme_saisie"] = bareme
         if {"period", "bulletin", "school_year"} & set(attrs):
             from django.core.exceptions import ValidationError as DjangoValidationError
             from .models import verifier_bulletin
@@ -191,12 +270,14 @@ class BulkGradeLineSerializer(serializers.Serializer):
     subject = serializers.IntegerField(min_value=1)
     period = serializers.ChoiceField(choices=[c[0] for c in Grade.PERIOD_CHOICES])
     bulletin = serializers.ChoiceField(choices=[1, 2], default=1, required=False)
+    # Saisie dans le barème actif de l'élève : bornes (0 → 10 ou 20) vérifiées par la vue,
+    # qui connaît l'élève et l'année.
     value = serializers.DecimalField(
-        max_digits=4, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("20"),
+        max_digits=5, decimal_places=2,
         error_messages={
-            "min_value": "La note doit être comprise entre 0 et 20.",
-            "max_value": "La note dépasse le barème (max 20).",
             "invalid": "La note doit être numérique.",
+            "max_decimal_places": "Deux décimales au plus.",
+            "max_digits": "La note dépasse le barème.",
         },
     )
     note_type = serializers.ChoiceField(

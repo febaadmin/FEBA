@@ -3,9 +3,9 @@ V8 — Priorités 4 & 5.
 
 P4 : toutes les évaluations pèsent 1 (un examen ne compte pas plus qu'une
      interrogation) → moyenne ARITHMÉTIQUE. Cas imposé : 12 et 5 → 8,5.
-P5 : bulletins des niveaux 1 à 11 (Garderie → CM2) sur 10 ; Collège et au-delà
-     sur 20. Les appréciations et lettres restent calculées sur l'échelle
-     interne /20 (6/10 ≡ 12/20 → même appréciation).
+P5 (révisée en déc. 2026) : TOUS les niveaux sont sur 20, de la Garderie au
+     Lycée. L'affichage sur 10 des niveaux 1 à 11 (V8) est supprimé ; les
+     valeurs, elles, ont toujours été enregistrées sur 20.
 """
 from decimal import Decimal
 
@@ -64,106 +64,48 @@ class SubjectAverageTests(SimpleTestCase):
 
 
 class GradingScaleTests(SimpleTestCase):
-    """P5 — barème d'affichage par niveau."""
+    """Échelle unique : 20 pour tout niveau, quel que soit son cycle ou son rang."""
 
-    def test_niveaux_1_a_11_sur_10(self):
-        for order in range(1, 12):
-            level = type("L", (), {"order": order})()
-            self.assertEqual(get_grading_scale(level), Decimal("10"),
-                             f"niveau {order} doit être sur 10")
+    def test_tous_les_niveaux_sur_20(self):
+        for order in range(0, 16):
+            for cycle in ("maternelle", "primaire", "college", "lycee", None, ""):
+                level = type("L", (), {"order": order, "cycle": cycle})()
+                self.assertEqual(get_grading_scale(level), Decimal("20"),
+                                 f"cycle={cycle} rang={order} doit être sur 20")
 
-    def test_niveau_12_et_au_dela_sur_20(self):
-        for order in (12, 13, 15):
-            level = type("L", (), {"order": order})()
-            self.assertEqual(get_grading_scale(level), Decimal("20"),
-                             f"niveau {order} doit rester sur 20")
-
-    def test_niveau_inconnu_reste_sur_20(self):
+    def test_niveau_inconnu_sur_20(self):
         self.assertEqual(get_grading_scale(None), Decimal("20"))
+        self.assertEqual(get_grading_scale(), Decimal("20"))
 
-    def test_le_cycle_prime_sur_la_numerotation(self):
-        """Le rang d'affichage est propre à chaque établissement.
-
-        Un établissement qui numérote ses niveaux à partir de 0 (CP1 = 0 …
-        3ème = 9) ne doit PAS voir son collège noté sur 10 : c'est le cycle
-        qui tranche.
-        """
-        cas = [
-            # (cycle, order, barème attendu)
-            ("college", 6, Decimal("20")),     # 6ème du jeu de démonstration
-            ("college", 9, Decimal("20")),     # 3ème
-            ("lycee", 3, Decimal("20")),
-            ("primaire", 0, Decimal("10")),    # CP1, rang 0
-            ("primaire", 2, Decimal("10")),    # CE1
-            ("maternelle", 0, Decimal("10")),
-        ]
-        for cycle, order, attendu in cas:
-            level = type("L", (), {"cycle": cycle, "order": order})()
-            self.assertEqual(
-                get_grading_scale(level), attendu,
-                f"cycle={cycle} rang={order} doit donner /{int(attendu)}",
-            )
-
-    def test_repli_sur_le_rang_si_cycle_absent(self):
-        for cycle in (None, "", "   "):
-            primaire = type("L", (), {"cycle": cycle, "order": 5})()
-            college = type("L", (), {"cycle": cycle, "order": 12})()
-            self.assertEqual(get_grading_scale(primaire), Decimal("10"))
-            self.assertEqual(get_grading_scale(college), Decimal("20"))
-
-
-    def test_conversions(self):
-        cases = [
-            (Decimal("20"), Decimal("10.00")), (Decimal("19"), Decimal("9.50")),
-            (Decimal("15"), Decimal("7.50")),  (Decimal("12"), Decimal("6.00")),
-            (Decimal("10"), Decimal("5.00")),  (Decimal("8.5"), Decimal("4.25")),
-            (Decimal("5"), Decimal("2.50")),   (Decimal("0"), Decimal("0.00")),
-        ]
-        for internal, displayed in cases:
-            self.assertEqual(convert_average_for_scale(internal, Decimal("10")), displayed)
-            # Sur 20, la valeur est inchangée.
-            self.assertEqual(convert_average_for_scale(internal, Decimal("20")),
-                             internal.quantize(Decimal("0.01")))
+    def test_aucune_conversion_de_valeur(self):
+        for v in ("20", "19", "17.5", "12", "8", "0"):
+            self.assertEqual(convert_average_for_scale(Decimal(v), get_grading_scale(None)),
+                             Decimal(v).quantize(Decimal("0.01")))
 
     def test_libelle_entete(self):
-        self.assertEqual(scale_label(Decimal("10")), "Moy. /10")
-        self.assertEqual(scale_label(Decimal("20")), "Moy. /20")
+        self.assertEqual(scale_label(get_grading_scale(None)), "Moy. /20")
+        self.assertEqual(scale_label(), "Moy. /20")
 
-    def test_appreciation_identique_quel_que_soit_l_affichage(self):
-        """6/10 ≡ 12/20 : même appréciation et même lettre."""
+    def test_appreciation_et_lettre_sur_20(self):
         internal = Decimal("12")
-        self.assertEqual(convert_average_for_scale(internal, Decimal("10")), Decimal("6.00"))
         # Barème officiel V4 : 12/20 ∈ [11, 13[ → PEUT MIEUX FAIRE, lettre B-.
         self.assertEqual(get_appreciation(internal), "PEUT MIEUX FAIRE")
         self.assertEqual(get_letter_grade(internal)[0], "B-")
-        # L'affichage sur 10 ne doit JAMAIS être reclassé avec les seuils /20
-        # (6 serait alors « INSUFFISANT » — c'est précisément l'erreur à éviter).
-        self.assertNotEqual(get_appreciation(Decimal("6")), get_appreciation(internal))
 
 
 class GradingScaleRealLevelsTests(TestCase):
-    """P5 sur de VRAIS objets Level, tels que créés par l'établissement."""
+    """Échelle unique sur de VRAIS objets Level, tels que créés par l'établissement."""
 
-    def test_barème_par_cycle_sur_des_niveaux_persistes(self):
+    def test_tous_les_niveaux_persistes_sur_20(self):
         school = School.objects.create(name="École barème", address="Cotonou")
         chaine = [
             ("Garderie", "maternelle", 0), ("CP1", "primaire", 1),
             ("CE1", "primaire", 2), ("CM2", "primaire", 5),
             ("6ème", "college", 6), ("3ème", "college", 9),
         ]
-        attendus = {
-            "Garderie": Decimal("10"), "CP1": Decimal("10"),
-            "CE1": Decimal("10"), "CM2": Decimal("10"),
-            "6ème": Decimal("20"), "3ème": Decimal("20"),
-        }
         for name, cycle, order in chaine:
-            level = Level.objects.create(
-                school=school, name=name, cycle=cycle, order=order,
-            )
-            self.assertEqual(
-                get_grading_scale(level), attendus[name],
-                f"{name} ({cycle}, rang {order})",
-            )
+            level = Level.objects.create(school=school, name=name, cycle=cycle, order=order)
+            self.assertEqual(get_grading_scale(level), Decimal("20"), f"{name} ({cycle}, rang {order})")
 
 
 class GradeWeightEnforcementTests(TestCase):
@@ -239,7 +181,7 @@ class GradeWeightEnforcementTests(TestCase):
 
 
 class BulletinScaleTests(TestCase):
-    """P5 — le bulletin PDF affiche /10 en primaire et /20 au collège."""
+    """Le bulletin PDF est sur 20 à tous les niveaux (maternelle, primaire, collège)."""
 
     @classmethod
     def setUpTestData(cls):
@@ -281,72 +223,45 @@ class BulletinScaleTests(TestCase):
         doc = fitz.open(stream=buf.getvalue(), filetype="pdf")
         return "\n".join(p.get_text() for p in doc)
 
-    def test_primaire_niveau_11_affiche_sur_10(self):
-        text = self._pdf_text(11, 12)          # 12/20 interne
-        self.assertIn("6.00/10", text)         # → 6,00/10 affiché
-        self.assertIn("Moy. /10", text)
-        self.assertNotIn("12.00/20", text)
-
-    def test_aucune_mention_sur_20_dans_un_bulletin_sur_10(self):
-        """Balayage EXHAUSTIF du texte d'un bulletin destiné au barème /10.
-
-        Aucune valeur ne doit y être exprimée sur 20 : ni dénominateur « /20 »,
-        ni en-tête « Moy. /20 », ni note détaillée supérieure à 10. Seules
-        exceptions tolérées : les dates (26/07/2026 contient « /20 ») et la
-        formule bilingue, qui n'exprime aucune note.
-        """
-        import re
-
-        for cycle, order in (("maternelle", 1), ("primaire", 5), ("primaire", 11)):
-            texte = self._pdf_text(order, "17.5", cycle=cycle)
-
-            # 1. Aucun dénominateur /20 (les dates jj/mm/aaaa sont écartées).
-            sans_dates = re.sub(r"\d{2}/\d{2}/\d{4}", "", texte)
-            interdits = re.findall(r"\d+[.,]\d+\s*/\s*20\b", sans_dates)
-            self.assertEqual(interdits, [],
-                             f"valeurs sur 20 dans un bulletin /10 "
-                             f"({cycle}, rang {order}) : {interdits}")
-            self.assertNotIn("Moy. /20", texte)
-            self.assertNotIn("/20", sans_dates.replace("0-20", ""))
-
-            # 2. Aucune valeur affichée ne dépasse le barème annoncé.
-            for valeur in re.findall(r"(\d+[.,]\d+)\s*/\s*10\b", texte):
-                self.assertLessEqual(float(valeur.replace(",", ".")), 10.0,
-                                     f"{valeur} dépasse le barème /10")
-
-            # 3. Le détail des notes est bien converti (17,5/20 → 8.75/10).
-            self.assertIn("8.75", texte)
-            self.assertNotIn("17.5", texte)
-            self.assertIn("Moy. /10", texte)
-
-    def test_college_niveau_12_reste_sur_20(self):
-        text = self._pdf_text(12, 12, cycle="college")
+    def test_primaire_niveau_11_affiche_sur_20(self):
+        text = self._pdf_text(11, 12)
         self.assertIn("12.00/20", text)
         self.assertIn("Moy. /20", text)
         self.assertNotIn("6.00/10", text)
 
-    def test_notes_detaillees_suivent_le_bareme(self):
-        """Le détail des notes ne doit JAMAIS dépasser le barème annoncé.
+    def test_aucune_mention_sur_10_dans_aucun_bulletin(self):
+        """Balayage EXHAUSTIF du texte des bulletins de la maternelle au collège :
+        aucune valeur sur 10, aucun en-tête « Moy. /10 », notes détaillées sur 20."""
+        import re
 
-        Une note de 17,5/20 s'imprime « 8.75 » sur un bulletin sur 10 — pas
-        « 17.5 » à côté d'une moyenne sur 10.
-        """
+        for cycle, order in (("maternelle", 1), ("primaire", 5), ("primaire", 11), ("college", 12)):
+            texte = self._pdf_text(order, "17.5", cycle=cycle)
+            sans_dates = re.sub(r"\d{2}/\d{2}/\d{4}", "", texte)
+            self.assertEqual(re.findall(r"\d+[.,]\d+\s*/\s*10\b", sans_dates), [],
+                             f"valeur sur 10 ({cycle}, rang {order})")
+            self.assertNotIn("Moy. /10", texte)
+            self.assertIn("Moy. /20", texte)
+            self.assertIn("17.50/20", texte)
+            self.assertIn("17.5", texte)
+            self.assertNotIn("8.75", texte)
+
+    def test_college_niveau_12_sur_20(self):
+        text = self._pdf_text(12, 12, cycle="college")
+        self.assertIn("12.00/20", text)
+        self.assertIn("Moy. /20", text)
+
+    def test_notes_detaillees_sur_20(self):
         text = self._pdf_text(4, "17.5")
-        self.assertIn("8.75", text)
-        self.assertNotIn("17.5", text)
-        self.assertIn("8.75/10", text)
-
-    def test_notes_detaillees_inchangees_au_college(self):
-        text = self._pdf_text(12, "17.5", cycle="college")
         self.assertIn("17.5", text)
         self.assertIn("17.50/20", text)
+        self.assertNotIn("8.75", text)
 
-    def test_niveau_1_garderie_sur_10(self):
-        text = self._pdf_text(1, 15)           # 15/20 → 7,50/10
-        self.assertIn("7.50/10", text)
+    def test_niveau_1_garderie_sur_20(self):
+        text = self._pdf_text(1, 15)
+        self.assertIn("15.00/20", text)
+        self.assertNotIn("7.50/10", text)
 
     def test_appreciation_conservee_en_primaire(self):
-        """6/10 (≡ 12/20) garde l'appréciation de 12/20."""
         text = self._pdf_text(11, 12)
-        self.assertIn("6.00/10", text)
-        self.assertIn(get_appreciation(Decimal("12")), text)  # ACCEPTABLE
+        self.assertIn("12.00/20", text)
+        self.assertIn(get_appreciation(Decimal("12")), text)

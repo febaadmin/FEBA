@@ -168,9 +168,10 @@ class CalculsTests(Base):
         self.note(18, "T1", 2, self.math)
         self.assertEqual(self.moy("T1", 1), D("12.57"))
         self.assertEqual(self.moy("T1", 2), D("18.00"))
-        # (12,57 + 18) / 2 = 15,285 → 15,28 : arrondi existant du moteur (round() Python sur
-        # Decimal, demi au pair), le même que pour la moyenne annuelle. Inchangé.
-        self.assertEqual(self.moy("T1"), D("15.28"))
+        # B1 exact = 88 / 7 = 12,5714… ; (12,5714… + 18) / 2 = 15,2857… → 15,29.
+        # Moteur de déc. 2026 : aucun arrondi intermédiaire (avant : 12,57 puis 15,285
+        # arrondi « au pair » → 15,28, un centième trop bas).
+        self.assertEqual(self.moy("T1"), D("15.29"))
         par_matiere = Grade.get_subject_averages(self.student, self.year, "T1")
         self.assertEqual(par_matiere[self.math.pk]["average"], D("14.00"))         # (10 + 18) / 2
         self.assertEqual(par_matiere[self.fr.pk]["average"], D("16.00"))           # présent dans un seul bulletin
@@ -284,13 +285,14 @@ class DocumentsParBulletinTests(Base):
         t1, t2 = self.texte(b1), self.texte(b2)
         self.assertIn("BULLETIN 1", t1)
         self.assertIn("BULLETIN 2", t2)
-        # Classe au barème /10 : 11,25/20 → 5,63/10 et 17,75/20 → 8,88/10 (affichage converti).
-        self.assertIn("D:5.63", t1)
-        self.assertNotIn("D:8.88", t1)                 # la note du B2 n'est pas dans le tableau du B1
-        self.assertIn("D:8.88", t2)
-        self.assertNotIn("D:5.63", t2)                 # ni celle du B1 dans le tableau du B2
+        # Tout est sur 20, notes détaillées telles que saisies (11,25 et 17,75, pas 11,3 / 17,8).
+        self.assertIn("D:11.25", t1)
+        self.assertNotIn("D:17.75", t1)                # la note du B2 n'est pas dans le tableau du B1
+        self.assertIn("D:17.75", t2)
+        self.assertNotIn("D:11.25", t2)                # ni celle du B1 dans le tableau du B2
         for t in (t1, t2):                             # récapitulatif identique sur les deux documents
-            self.assertIn("Bulletin 1 : 5.63/10 · Bulletin 2 : 8.88/10 · Moyenne du trimestre / Term average : 7.25/10", t)
+            self.assertIn("Bulletin 1 : 11.25/20 · Bulletin 2 : 17.75/20 · Moyenne du trimestre / Term average : 14.50/20", t)
+            self.assertNotIn("/10", t)
         self.assertEqual(b1.average, D("11.25"))
         self.assertEqual(b2.average, D("17.75"))
 

@@ -2,8 +2,8 @@
  * Académies — création et configuration par le super administrateur.
  *
  * Le TYPE choisi à la création (en ligne, physique primaire, physique
- * secondaire) fixe les niveaux initiaux, leurs cycles (donc le barème /10
- * ou /20 des bulletins) et les fonctionnalités. Tout est initialisé par le
+ * secondaire) fixe les niveaux initiaux, leurs cycles (notes sur 20 par défaut ; la
+ * maternelle et le primaire peuvent être passés sur 10 par l'administration) et les fonctionnalités. Tout est initialisé par le
  * serveur (apps/schools/academy_setup.py) : cet écran n'invente rien et
  * n'affiche un succès qu'après la réponse du serveur.
  *
@@ -34,7 +34,7 @@ export const ACADEMY_TYPES = [
   {
     value: "physical_primary",
     label: "Académie physique : primaire",
-    detail: "Maternelle 1 et 2, CI, CP, CE1, CE2, CM1, CM2 créés. Bulletins sur 10.",
+    detail: "Maternelle 1 et 2, CI, CP, CE1, CE2, CM1, CM2 créés. Notes sur 20 (sur 10 possible, au choix de l'administration).",
     timezone: "Africa/Porto-Novo", currency: "XOF", language: "fr",
   },
   {

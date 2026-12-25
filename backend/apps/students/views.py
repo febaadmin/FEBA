@@ -32,6 +32,18 @@ def resolve_school_for_year(request, year_id):
     return school
 
 
+
+def _bareme(student, year):
+    from apps.grades.bareme import bareme_eleve
+    return bareme_eleve(student, year)
+
+
+def _af_annuel(student, year):
+    from apps.grades.bareme import affichage_float
+    from apps.grades.models import Grade
+    return affichage_float(Grade.resultat_annuel(student, year).valeur, _bareme(student, year))
+
+
 class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
     serializer_class = StudentSerializer
     permission_classes = [IsAuthenticated]
@@ -428,8 +440,10 @@ class StudentViewSet(BulkDeleteMixin, viewsets.ModelViewSet):
                 'grades_count':   g['count'] or 0,
                 # Moteur central (moyenne des trimestres, chaque trimestre = moyenne de ses
                 # bulletins) : plus de moyenne brute des notes qui mélangerait B1 et B2.
-                'grades_average': (lambda m: float(m) if m is not None else None)(
-                    Grade.calculate_annual_average(student, year)) if g['count'] else None,
+                # Restituée dans le barème actif de l'élève pour l'année (20 par défaut).
+                'grades_average': _af_annuel(student, year) if g['count'] else None,
+                'grades_bareme': _bareme(student, year),
+                'grades_average_status': Grade.resultat_annuel(student, year).statut if g['count'] else 'indisponible',
                 'absences':       att['absences'] or 0,
                 'lates':          att['lates'] or 0,
                 'excused':        att['excused'] or 0,

@@ -1,4 +1,4 @@
-Django==5.2.18   # LTS ; 5.0 n'est plus maintenue (43 vulnérabilités publiées sur 5.0.4)
+Django==5.2.20   # LTS ; 5.0 n'est plus maintenue (43 vulnérabilités publiées sur 5.0.4)
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 django-cors-headers==4.3.1
@@ -19,7 +19,7 @@ reportlab==4.2.2
 # Gabarits officiels téléversés (diplômes, certificats) : lecture et fusion
 # des fonds PDF (pypdf, BSD) et aperçu des pages PDF dans l'éditeur
 # (pypdfium2, Apache-2.0/BSD ; roues autonomes, aucun paquet système).
-pypdf==6.21.4
+pypdf==7.4.2
 pypdfium2==4.30.0
 # Formats Office binaires (DOC, PPT) : lecture de la structure OLE pour
 # vérifier le contenu réel et détecter les macros AVANT conversion.

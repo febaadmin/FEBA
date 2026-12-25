@@ -230,15 +230,15 @@ class BulletinRenderingTests(Base):
         self.assertIn("14.67/20", text)
         self.assertEqual(Grade.objects.filter(student=self.s.student).count(), 2)
 
-    def test_primaire_sur_10_et_secondaire_sur_20(self):
+    def test_primaire_et_secondaire_sur_20(self):
+        # Échelle unique (déc. 2026) : le primaire n'est plus affiché sur 10.
         primary = pdf_text(generate_bulletin(self.p.student, "T1", self.p.year))
         secondary = pdf_text(generate_bulletin(self.s.student, "T1", self.s.year))
-        self.assertIn("Moy. /10", primary)
-        self.assertIn("8.00/10", primary)          # 16/20 affiché sur 10
-        self.assertNotIn("Moy. /10", secondary)
-        self.assertIn("Moy. /20", secondary)
-        self.assertIn("16.00/20", secondary)
-        # Même note, même pourcentage, même appréciation, quel que soit le barème.
+        for texte in (primary, secondary):
+            self.assertNotIn("/10", texte)
+            self.assertIn("Moy. /20", texte)
+            self.assertIn("16.00/20", texte)
+        # Même note, même appréciation, quel que soit le cycle.
         self.assertIn("SATISFAISANT", primary)
         self.assertIn("SATISFAISANT", secondary)
 

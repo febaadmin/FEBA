@@ -78,3 +78,47 @@ describe("configuration des bulletins", () => {
     expect(bulletinsAPI.configuration).not.toHaveBeenCalled();
   });
 });
+
+describe("barème des notes", () => {
+  const baremes = (m = 20, p = 20) => ({
+    maternelle: { bareme: m, modifiable: true, classes: ["Maternelle 2"] },
+    primaire: { bareme: p, modifiable: true, classes: ["CE1", "CM2"] },
+    college: { bareme: 20, modifiable: false, classes: ["6ème"] },
+    lycee: { bareme: 20, modifiable: false, classes: [] },
+  });
+
+  beforeEach(() => {
+    bulletinsAPI.configuration.mockResolvedValue({ data: {
+      school_year: 4, trimestres: { T1: 2, T2: 2, T3: 1 }, enregistree: true,
+      verrous: { T1: null, T2: null, T3: null }, baremes: baremes(), bulletins_a_regenerer: 0 } });
+  });
+
+  it("20 par défaut partout ; 10 proposé seulement pour la maternelle et le primaire", async () => {
+    ouvrir();
+    expect(await screen.findByTestId("cfg-bareme-maternelle-20")).toBeChecked();
+    expect(screen.getByTestId("cfg-bareme-primaire-20")).toBeChecked();
+    expect(screen.getByTestId("cfg-bareme-college-20")).toBeChecked();
+    expect(screen.getByTestId("cfg-bareme-college-20")).toBeDisabled();
+    expect(screen.queryByTestId("cfg-bareme-college-10")).toBeNull();
+    expect(screen.queryByTestId("cfg-bareme-lycee-10")).toBeNull();
+    expect(screen.getByTestId("cfg-bareme-classes-primaire")).toHaveTextContent("CE1, CM2");
+    expect(screen.getByTestId("cfg-bareme-classes-lycee")).toHaveTextContent("Aucune classe");
+  });
+
+  it("passer le primaire sur 10 envoie le barème au serveur et annonce les PDF à régénérer", async () => {
+    bulletinsAPI.setConfiguration.mockResolvedValue({ data: {
+      school_year: 4, trimestres: { T1: 2, T2: 2, T3: 1 }, enregistree: true,
+      verrous: { T1: null, T2: null, T3: null }, baremes: baremes(20, 10), bulletins_a_regenerer: 3 } });
+    ouvrir();
+    fireEvent.click(await screen.findByTestId("cfg-bareme-primaire-10"));
+    expect(screen.getByTestId("cfg-bareme-consequence")).toHaveTextContent("PDF à régénérer");
+    // Après l'enregistrement, le serveur renvoie le nouvel état à toute relecture.
+    bulletinsAPI.configuration.mockResolvedValue({ data: {
+      school_year: 4, trimestres: { T1: 2, T2: 2, T3: 1 }, enregistree: true,
+      verrous: { T1: null, T2: null, T3: null }, baremes: baremes(20, 10), bulletins_a_regenerer: 3 } });
+    fireEvent.click(screen.getByTestId("cfg-enregistrer"));
+    await waitFor(() => expect(bulletinsAPI.setConfiguration).toHaveBeenCalledWith(
+      { school_year: "4", T1: 2, T2: 2, T3: 1, baremes: { maternelle: 20, primaire: 10 } }));
+    expect(await screen.findByTestId("cfg-bulletins-a-regenerer")).toHaveTextContent("3 bulletin(s)");
+  });
+});

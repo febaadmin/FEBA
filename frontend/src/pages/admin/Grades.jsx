@@ -28,6 +28,8 @@ import BulletinCommentManager from "../../components/bulletins/BulletinCommentMa
 import BulletinPreviewDialog from "../../components/bulletins/BulletinPreviewDialog";
 import { extractApiError } from "../../utils/errors";
 import { isValidGrade, gradePayloadValue } from "../../utils/gradeInput";
+import { formatNote } from "../../utils/bareme";
+import useBaremeEleve from "../../hooks/useBaremeEleve";
 import { t, dateLocale } from "../../i18n";
 import AcademyBadge from "../../components/AcademyBadge";
 import { useAcademy } from "../../context/AcademyContext";
@@ -38,6 +40,7 @@ import ChampBulletinRattachement from "../../components/bulletins/ChampBulletinR
 import { rattachementCourt, deplacementBulletin } from "../../utils/bulletins";
 
 import { ageText, studentOptionLabel } from "../../utils/age";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 const PERIODS = [
   { value: "T1", label: "Trimestre 1" },
   { value: "T2", label: "Trimestre 2" },
@@ -105,6 +108,9 @@ export default function AdminGrades() {
   const { register, handleSubmit, reset, control, setValue, watch } = useForm({ defaultValues: { bulletin: 1 } });
   const periodeSaisie = watch("period");
   const bulletinSaisi = Number(watch("bulletin")) || 1;
+  // Barème de l'élève choisi (20 par défaut) : la note est saisie dans ce barème, le
+  // serveur la ramène sur 20. En modification : le barème renvoyé avec la note.
+  const baremeEleve = useBaremeEleve(watch("student"), watch("school_year"));
 
   // CSV export (native, no dependency)
   const exportDeletedCSV = () => {
@@ -309,12 +315,14 @@ export default function AdminGrades() {
   });
   const historyEntries = histData?.data || [];
 
+  const baremeSaisie = editItem ? (Number(editItem.bareme) === 10 ? 10 : 20) : baremeEleve;
+
   const onSubmit = (d) => {
     const payload = {
       ...d,
       school_year: d.school_year || currentYear?.id,
       // V7 : note normalisée sans altération (« 10 » reste « 10 »).
-      value: gradePayloadValue(d.value),
+      value: gradePayloadValue(d.value, baremeSaisie),
       // Bulletin du trimestre (1 ou 2) ; examen : 1. Le serveur refuse un bulletin non activé.
       bulletin: configBulletins.numeros(d.period).includes(Number(d.bulletin)) ? Number(d.bulletin) : 1,
       // V8 : poids d'évaluation toujours 1 (imposé aussi côté backend).
@@ -340,7 +348,7 @@ export default function AdminGrades() {
     { key: "type",    label: t("Type"),    render: r => r.note_type_display || r.note_type },
     { key: "value", label: t("Note"), render: r => (
       <div className="flex items-center gap-2">
-        <span className="font-semibold">{parseFloat(r.value).toFixed(2)}/20</span>
+        <span className="font-semibold">{formatNote(r.value, r.bareme)}</span>
         <LetterBadge letter={r.letter} />
       </div>
     )},
@@ -587,7 +595,7 @@ export default function AdminGrades() {
                       <td className="px-4 py-3 text-center text-xs text-gray-500">{t(r.note_type_display || r.note_type)}</td>
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          <span className="font-semibold">{parseFloat(r.value).toFixed(2)}/20</span>
+                          <span className="font-semibold">{formatNote(r.value, r.bareme)}</span>
                           <LetterBadge letter={r.letter} />
                         </div>
                       </td>
@@ -667,7 +675,7 @@ export default function AdminGrades() {
                     <div className="flex justify-between py-1.5 border-b border-gray-50 text-sm">
                       <span className="text-gray-500">{t("Note")}</span>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-gray-900">{parseFloat(selectedRow.value).toFixed(2)}/20</span>
+                        <span className="font-bold text-gray-900">{formatNote(selectedRow.value, selectedRow.bareme)}</span>
                         <LetterBadge letter={selectedRow.letter} />
                       </div>
                     </div>
@@ -733,8 +741,9 @@ export default function AdminGrades() {
                   <p className="text-blue-200 text-sm">{summary.class_name} : {selectedPeriod} : {summary.school_year}</p>
                 </div>
                 <div className="ml-auto text-right">
-                  <div className="text-2xl font-bold text-yellow-400">{summary.average ? `${parseFloat(summary.average).toFixed(2)}/20` : "-"}</div>
-                  <div className="text-blue-200 text-xs">{t("Rang")} : {summary.rank || "-"}</div>
+                  <div className="text-2xl font-bold text-yellow-400">{formatNote(summary.average, summary.bareme)}</div>
+                  <MentionProvisoire statut={summary.statut} manquants={summary.manquants} couleur="text-amber-200" />
+                  <div className="text-blue-200 text-xs">{t("Rang")} : {summary.rank ?? "-"}</div>
                 </div>
               </div>
               <table className="w-full">
@@ -759,7 +768,7 @@ export default function AdminGrades() {
                         }`}>{subj.language === 'en' ? 'EN' : subj.language === 'fr' ? 'FR' : 'BI'}</span>
                       </td>
                       <td className="px-4 py-2 text-center text-sm font-semibold text-gray-800">
-                        {subj.average != null ? `${parseFloat(subj.average).toFixed(2)}/20` : "-"}
+                        {formatNote(subj.average, summary.bareme)}
                       </td>
                       <td className="px-4 py-2 text-center"><LetterBadge letter={subj.letter} /></td>
                       <td className="px-4 py-2 text-xs text-gray-500">
@@ -917,7 +926,7 @@ export default function AdminGrades() {
                   <td className="px-4 py-2 text-slate-700">{g.student_name}</td>
                   <td className="px-4 py-2 text-slate-600">{g.subject_name}</td>
                   <td className="px-4 py-2 text-slate-500 whitespace-nowrap">{rattachementCourt(g.period, g.bulletin)}</td>
-                  <td className="px-4 py-2 text-right font-mono text-red-700 line-through">{g.value}/20</td>
+                  <td className="px-4 py-2 text-right font-mono text-red-700 line-through">{formatNote(g.value, g.bareme)}</td>
                   <td className="px-4 py-2 text-slate-400 text-xs">{g.deleted_by_name || "-"}</td>
                   <td className="px-4 py-2">
                     <button onClick={() => restoreMut.mutate(g.id)}
@@ -993,8 +1002,8 @@ export default function AdminGrades() {
                         {h.action_display}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-center text-gray-500">{h.old_value != null ? `${parseFloat(h.old_value).toFixed(2)}/20` : "-"}</td>
-                    <td className="px-4 py-2 text-center font-semibold">{h.new_value != null ? `${parseFloat(h.new_value).toFixed(2)}/20` : "-"}</td>
+                    <td className="px-4 py-2 text-center text-gray-500">{formatNote(h.old_value, h.bareme)}</td>
+                    <td className="px-4 py-2 text-center font-semibold">{formatNote(h.new_value, h.bareme)}</td>
                     <td className="px-4 py-2 text-xs text-gray-500 max-w-[180px] truncate" title={h.justification}>{h.justification || "-"}</td>
                     <td className="px-4 py-2 text-xs text-gray-500">{h.changed_by}</td>
                   </tr>
@@ -1058,11 +1067,11 @@ export default function AdminGrades() {
               la largeur : « Interrogation / Devoir de classe » n'est jamais coupé. */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">{t("Note (/20) *")}</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t("Note (/{b}) *", { b: baremeSaisie })}</label>
               {/* V7 : champ TEXTE (inputMode décimal) — insensible molette /
                   flèches / compteurs ; la note tapée n'est jamais altérée. */}
-              <input {...register("value", { required: true, validate: v => isValidGrade(v) || t("Note entre 0 et 20.") })}
-                type="text" inputMode="decimal" autoComplete="off" placeholder="0–20"
+              <input {...register("value", { required: true, validate: v => isValidGrade(v, baremeSaisie) || t("Note entre 0 et {b}.", { b: baremeSaisie }) })}
+                type="text" inputMode="decimal" autoComplete="off" placeholder={`0–${baremeSaisie}`} data-testid="saisie-note"
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             </div>
             {editItem && (
@@ -1095,7 +1104,7 @@ export default function AdminGrades() {
       {/* DELETE CONFIRM MODAL */}
       <Modal open={!!deleteConfirm} onClose={() => setDeleteConfirm(null)} title={t("Supprimer la note")} size="sm">
         <div className="space-y-4">
-          <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">{t("Supprimer")} <strong>{deleteConfirm && parseFloat(deleteConfirm.value || 0).toFixed(2)}/20</strong> de <strong>{deleteConfirm?.student_name}</strong> ?
+          <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">{t("Supprimer")} <strong>{deleteConfirm && formatNote(deleteConfirm.value, deleteConfirm.bareme)}</strong> de <strong>{deleteConfirm?.student_name}</strong> ?
             Cette action est irréversible.
           </div>
           <div>
@@ -1143,11 +1152,11 @@ export default function AdminGrades() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <div>
                   <span className="text-slate-500">{t("Ancienne valeur :")}</span>
-                  <span className="ml-1 font-semibold text-red-600">{h.old_value != null ? `${h.old_value}/20` : '-'}</span>
+                  <span className="ml-1 font-semibold text-red-600">{formatNote(h.old_value, h.bareme)}</span>
                 </div>
                 <div>
                   <span className="text-slate-500">{t("Nouvelle valeur :")}</span>
-                  <span className="ml-1 font-semibold text-green-700">{h.new_value != null ? `${h.new_value}/20` : '-'}</span>
+                  <span className="ml-1 font-semibold text-green-700">{formatNote(h.new_value, h.bareme)}</span>
                 </div>
               </div>
               {deplacementBulletin(h) && (

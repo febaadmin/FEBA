@@ -2,10 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { dashboardAPI, announcementsAPI } from "../../api";
 import PageHeader from "../../components/ui/PageHeader";
+import MentionProvisoire from "../../components/ui/MentionProvisoire";
 import { motion } from "framer-motion";
 import { TrendingUp, AlertCircle, BookOpen, Users, Megaphone } from "lucide-react";
 import AnnouncementModal from "../../components/ui/AnnouncementModal";
 import { t } from "../../i18n";
+import { formatNote, niveauNote } from "../../utils/bareme";
 
 export default function ParentHome() {
   const [selectedAnn, setSelectedAnn] = useState(null);
@@ -53,9 +55,10 @@ export default function ParentHome() {
               <div className="grid grid-cols-3 gap-2">
                 <div className="bg-slate-50 rounded-xl p-2 text-center">
                   <p className="text-xs text-slate-500">{t("Moyenne générale")}</p>
-                  <p className={`font-bold text-sm ${child.average >= 10 ? "text-success" : "text-danger"}`}>
-                    {child.average != null ? `${Number(child.average).toFixed(2)}/20` : "-"}
+                  <p className={`font-bold text-sm ${niveauNote(child.average, child.bareme) !== "faible" ? "text-success" : "text-danger"}`}>
+                    {formatNote(child.average, child.bareme)}
                   </p>
+                  <MentionProvisoire statut={child.average_status} manquants={child.average_missing_terms} />
                   {child.appreciation && (
                     <p className="text-[10px] text-slate-400">{t(child.appreciation)}</p>
                   )}
@@ -80,7 +83,7 @@ export default function ParentHome() {
                   <div key={per} className="bg-slate-50 rounded-xl p-2 text-center">
                     <p className="text-xs text-slate-500">{t("Moy.")} {per}</p>
                     <p className={`font-bold text-sm ${
-                      v == null ? "text-slate-300" : v >= 10 ? "text-success" : "text-danger"
+                      v == null ? "text-slate-300" : niveauNote(v, child.bareme) !== "faible" ? "text-success" : "text-danger"
                     }`}>
                       {v != null ? `${Number(v).toFixed(2)}` : "-"}
                     </p>
@@ -95,17 +98,17 @@ export default function ParentHome() {
                   <div className="bg-slate-50 rounded-xl p-2 text-center">
                     <p className="text-xs text-slate-500">{t("Français")}</p>
                     <p className={`font-bold text-sm ${
-                      child.bilingual.fr_average == null ? "text-slate-300" : child.bilingual.fr_average >= 10 ? "text-success" : "text-danger"
+                      child.bilingual.fr_average == null ? "text-slate-300" : niveauNote(child.bilingual.fr_average, child.bareme) !== "faible" ? "text-success" : "text-danger"
                     }`}>
-                      {child.bilingual.fr_average != null ? `${Number(child.bilingual.fr_average).toFixed(2)}/20` : t("Aucune note")}
+                      {formatNote(child.bilingual.fr_average, child.bareme, { vide: t("Aucune note") })}
                     </p>
                   </div>
                   <div className="bg-slate-50 rounded-xl p-2 text-center">
                     <p className="text-xs text-slate-500">{t("Anglais")}</p>
                     <p className={`font-bold text-sm ${
-                      child.bilingual.en_average == null ? "text-slate-300" : child.bilingual.en_average >= 10 ? "text-success" : "text-danger"
+                      child.bilingual.en_average == null ? "text-slate-300" : niveauNote(child.bilingual.en_average, child.bareme) !== "faible" ? "text-success" : "text-danger"
                     }`}>
-                      {child.bilingual.en_average != null ? `${Number(child.bilingual.en_average).toFixed(2)}/20` : t("Aucune note")}
+                      {formatNote(child.bilingual.en_average, child.bareme, { vide: t("Aucune note") })}
                     </p>
                   </div>
                 </div>
@@ -118,7 +121,7 @@ export default function ParentHome() {
                       <div key={s.subject_id} className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-50 text-xs">
                         <span className="text-slate-600 truncate pr-1">{s.subject_name}</span>
                         <span className={`font-semibold whitespace-nowrap ${
-                          s.average == null ? "text-slate-400" : s.average >= 10 ? "text-success" : "text-danger"
+                          s.average == null ? "text-slate-400" : niveauNote(s.average, child.bareme) !== "faible" ? "text-success" : "text-danger"
                         }`}>
                           {s.average != null ? `${Number(s.average).toFixed(2)}` : t("Aucune note")}
                         </span>

@@ -335,11 +335,12 @@ class EpreuveViewSet(Base, viewsets.ModelViewSet):
         epreuve = self.get_object()
         sortie = io.StringIO()
         ecrivain = csv.writer(sortie)
-        ecrivain.writerow(["eleve", "tentative", "statut", "points", "total", "pourcentage", "note"])
+        bareme = _bareme_epreuve(epreuve)
+        ecrivain.writerow(["eleve", "tentative", "statut", "points", "total", "pourcentage", f"note /{bareme}"])
         for t in epreuve.tentatives.select_related("student").order_by("student__last_name", "numero"):
             nom = t.student.get_full_name()
             ecrivain.writerow([f"'{nom}" if nom[:1] in "=+-@" else nom, t.numero, t.statut,
-                               t.score_valide if t.score_valide is not None else t.score_corrige, t.total_points, t.pourcentage, t.note_echelle])
+                               t.score_valide if t.score_valide is not None else t.score_corrige, t.total_points, t.pourcentage, _note(t)])
         reponse = HttpResponse(sortie.getvalue(), content_type="text/csv; charset=utf-8")
         reponse["Content-Disposition"] = f'attachment; filename="resultats-{epreuve.pk}.csv"'
         return reponse
@@ -425,7 +426,7 @@ class CopieViewSet(Base, mixins.RetrieveModelMixin):
                 "commentaire": r.commentaire if r else "",
                 "historique": [{"avant": h.points_avant, "apres": h.points_apres, "le": h.created_at} for h in r.historique.all()] if r else [],
             })
-        return Response({**CopieSerializer(copie).data, "epreuve": copie.epreuve_id, "politique": copie.epreuve.politique, "note_max": copie.epreuve.note_max, "lignes": lignes,
+        return Response({**CopieSerializer(copie).data, "epreuve": copie.epreuve_id, "politique": copie.epreuve.politique, "note_max": _bareme_epreuve(copie.epreuve), "lignes": lignes,
                          "evenements": list(copie.evenements.values("type", "donnees", "created_at"))})
 
     def _droit(self, copie):
@@ -521,7 +522,7 @@ class PassageViewSet(Base):
                            "consignes": e.consignes, "description": e.description, "tentatives": len(tentatives), "statut": e.statut,
                            "enseignant": e.responsable.get_full_name() if e.responsable else None,
                            "nombre_questions": e.questions.count() + sum(int(r.get("nombre", 0)) for r in e.regles_tirage or []),
-                           "note_max": e.note_max, "seuil_reussite": e.seuil_reussite, "etat": etat, "raison": raison,
+                           "note_max": _bareme_epreuve(e), "seuil_reussite": e.seuil_reussite, "etat": etat, "raison": raison,
                            "en_cours": derniere.pk if etat == "en_cours" else None,
                            "tentative_resultat": derniere.pk if etat == "resultat" else None,
                            "resultats_publies": e.resultats_publies, "fuseau": e.school.timezone})
@@ -584,7 +585,7 @@ class PassageViewSet(Base):
             eleves = Student.objects.filter(pk=self._eleve().pk)
         qs = Tentative.objects.filter(student__in=eleves, epreuve__resultats_publies=True, statut=Tentative.VALIDEE).select_related("epreuve", "student")
         return Response([{"id": t.pk, "eleve": t.student.get_full_name(), "epreuve": t.epreuve.titre, "numero": t.numero,
-                          "note": t.note_echelle, "note_max": t.epreuve.note_max, "pourcentage": t.pourcentage,
+                          "note": _note(t), "note_max": _bareme_epreuve(t.epreuve), "pourcentage": t.pourcentage,
                           "reussie": t.reussie, "remise_le": t.remise_le} for t in qs])
 
     @action(detail=True, methods=["get"])
@@ -603,8 +604,20 @@ class PassageViewSet(Base):
                            "reponse": services.lire_valeur(v, r.valeur) if r else "",
                            "corrige": services.corrige_lisible(v) if corrige else None,
                            "explication": v.explication if corrige else None})
-        return Response({"epreuve": t.epreuve.titre, "note": t.note_echelle, "note_max": t.epreuve.note_max,
+        return Response({"epreuve": t.epreuve.titre, "note": _note(t), "note_max": _bareme_epreuve(t.epreuve),
                          "pourcentage": t.pourcentage, "reussie": t.reussie, "correction_visible": corrige, "lignes": lignes})
+
+
+def _bareme_epreuve(epreuve):
+    """Barème actif de la classe de l'épreuve (20 par défaut ; 10 si l'académie l'a choisi
+    pour sa maternelle ou son primaire). La note de l'épreuve est enregistrée sur 20."""
+    from apps.grades.bareme import bareme_classe
+    return bareme_classe(epreuve.class_obj, epreuve.school_year)
+
+
+def _note(t):
+    from apps.grades.bareme import affichage_float
+    return affichage_float(t.note_echelle, _bareme_epreuve(t.epreuve))
 
 
 def _maintenant():

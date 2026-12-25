@@ -25,6 +25,19 @@ class BulletinSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeM
     libelle = serializers.CharField(read_only=True)
     nb_versions = serializers.SerializerMethodField()
 
+    bareme_perime = serializers.BooleanField(read_only=True)
+
+    def to_representation(self, obj):
+        """Moyenne restituée dans le barème du PDF imprimé (celui que la famille a sous les
+        yeux) ; à défaut, dans le barème actif de l'élève. Enregistrée sur 20."""
+        from apps.grades.bareme import affichage_float
+        data = super().to_representation(obj)
+        bareme = obj.bareme or obj.bareme_actuel
+        data["bareme"] = bareme
+        data["average"] = (float(obj.moyenne_imprimee) if obj.bareme and obj.moyenne_imprimee is not None
+                           else affichage_float(obj.average, bareme))
+        return data
+
     def get_nb_versions(self, obj):
         annote = getattr(obj, "nb_versions_annote", None)
         return annote if annote is not None else obj.versions.count()
@@ -36,7 +49,7 @@ class BulletinSerializer(TenantRelationsMixin, AcademyMetadataMixin, StudentAgeM
         # validé, PDF régénéré) ; les valeurs calculées, par la génération.
         read_only_fields = ("pdf_file", "generated_at", "generated_by", "general_comment", "comment_updated_at",
                             "comment_updated_by", "average", "rank_in_class", "appreciation",
-                            "enrollment")
+                            "enrollment", "bareme", "moyenne_imprimee")
 
     def get_pdf_url(self, obj):
         if obj.pdf_file:

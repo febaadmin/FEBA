@@ -444,7 +444,7 @@ export const ARTICLES = [
     objet: ["Définir les niveaux (CI, CP, CM1…) avant de créer les classes.", "Define the levels (CI, CP, CM1...) before creating classes."],
     prerequis: [SELECTEUR],
     etapes: [["Ouvrez « Niveaux », puis « Nouveau niveau ».", "Open \"Levels\", then \"New level\"."], ["Saisissez le nom, l'ordre d'affichage et le cycle scolaire.", "Enter the name, display order and school cycle."], ["Enregistrez.", "Save."]],
-    champs: [["Cycle : il fixe le barème des notes (sur 10 ou sur 20) du bulletin.", "Cycle: it sets the grading scale (out of 10 or 20) of the report card."]],
+    champs: [["Cycle : il choisit le barème d'appréciations du bulletin. Toutes les notes et moyennes sont sur 20, quel que soit le cycle.", "Cycle: it selects the report card's appreciation scale. All grades and averages are out of 20, whatever the cycle."]],
     resultat: ["Confirmation affichée : « Niveau créé ! ».", "Confirmation shown: \"Level created!\""],
     erreurs: [[["« Sélectionnez une académie pour créer un niveau. »", "\"Select an academy to create a level.\""], ["Choisissez l'académie dans le sélecteur.", "Choose the academy in the selector."]]],
     consequences: ["Le cycle du niveau choisit aussi le barème d'appréciations utilisé.", "The level's cycle also selects the appreciation scale used."],
@@ -511,7 +511,7 @@ export const ARTICLES = [
     resultat: ["Chaque onglet a ses « Définitions » : moyenne, réussite, maîtrise, présence.", "Each tab has its \"Definitions\": average, success, mastery, attendance."],
     erreurs: [
       [["« Choisissez une académie »", "\"Choose an academy\""], ["Super administrateur : les analyses portent sur une académie à la fois.", "Super administrator: analyses cover one academy at a time."]],
-      [["Moyennes sur 20 au lieu de 10", "Averages out of 20 instead of 10"], ["La sélection mélange des niveaux notés sur 10 et sur 20 : choisissez un cycle ou un niveau.", "The selection mixes levels graded out of 10 and out of 20: choose a cycle or grade level."]],
+      [["Moyenne annuelle « provisoire »", "\"Provisional\" annual average"], ["Un trimestre n'a pas encore de note : la moyenne annuelle (T1 + T2 + T3) / 3 n'est pas définitive.", "A term has no grade yet: the annual average (T1 + T2 + T3) / 3 is not final."]],
     ],
     consequences: ["Lecture seule : aucune note ni aucun appel n'est modifié.", "Read only: no grade or attendance record is changed."],
     permissions: ["Super administrateur et administrateur : toute l'académie. Enseignant : ses classes seulement, sans aucune donnée financière.", "Super administrator and administrator: the whole academy. Teacher: their classes only, with no financial data."],

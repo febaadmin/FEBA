@@ -30,10 +30,28 @@ export function rechargerUneFois(maintenant = Date.now(), recharger = () => wind
  * Signalement côté serveur (best effort, sans donnée personnelle). Renvoie une promesse
  * toujours résolue (jamais d'erreur), pour pouvoir attendre l'envoi avant un rechargement.
  */
-export function signalerErreurInterface(type, erreur, envoyer = (d) => import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface(d))) {
-  return Promise.resolve()
-    .then(() => envoyer({ type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname }))
+const DEJA_SIGNALES = new Map();
+const DELAI_DOUBLON_MS = 60000;
+
+/** Oublie les signalements mémorisés (tests). */
+export function oublierSignalements() { DEJA_SIGNALES.clear(); }
+
+export function signalerErreurInterface(type, erreur, envoyer = (d) => import("../api").then(({ incidentsAPI }) => incidentsAPI.signalerInterface(d)), maintenant = Date.now()) {
+  const donnees = { type, message: String(erreur?.message || erreur || "").slice(0, 500), route: window.location.pathname };
+  // ERR-016F73 : la même erreur, re-déclenchée par « Réessayer » ou un nouveau rendu, ne part
+  // qu'une fois par minute (elle reste dans la console). L'incident garde son nombre réel
+  // d'occurrences distinctes sans être gonflé par une boucle de réessais.
+  // Un doublon renvoie l'envoi EN COURS (jamais une promesse déjà résolue) : un appelant qui
+  // attend l'envoi avant de recharger la page (signalerPuisRecharger) l'attend vraiment, même
+  // si un autre chemin (préchargement, ErrorBoundary) a signalé la même erreur juste avant.
+  const cle = `${donnees.type}|${donnees.route}|${donnees.message}`;
+  const precedent = DEJA_SIGNALES.get(cle);
+  if (precedent && maintenant - precedent.a < DELAI_DOUBLON_MS) return precedent.envoi;
+  const envoi = Promise.resolve()
+    .then(() => envoyer(donnees))
     .then(() => undefined, () => undefined);
+  DEJA_SIGNALES.set(cle, { a: maintenant, envoi });
+  return envoi;
 }
 
 /**

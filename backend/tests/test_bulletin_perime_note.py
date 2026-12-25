@@ -26,7 +26,9 @@ class BulletinPerimeTests(TestCase):
         self.student = Student.objects.create(school=self.school, first_name="A", last_name="B", current_class=self.cls)
         self.grade = Grade.objects.create(student=self.student, subject=self.subject, school_year=self.year,
                                           period="T1", value=8)
-        self.bulletin = Bulletin.objects.create(student=self.student, school_year=self.year, period="T1")
+        # PDF produit par le générateur actuel : barème imprimé enregistré (sur 20 par défaut).
+        # Sans barème, un PDF du primaire est un ancien PDF imprimé sur 10, donc à régénérer.
+        self.bulletin = Bulletin.objects.create(student=self.student, school_year=self.year, period="T1", bareme=20)
         self.bulletin.pdf_file.save("b.pdf", ContentFile(b"%PDF"), save=True)
         self.bulletin.generated_at = timezone.now() + timedelta(seconds=1)
         self.bulletin.save(update_fields=["generated_at"])

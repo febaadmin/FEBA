@@ -89,7 +89,7 @@ export default function Epreuves() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div><label className="label" htmlFor="e-dur">{t("Durée (min)")}</label><input id="e-dur" type="number" min="1" className="input" {...champ("duree_minutes")} /></div>
             <div><label className="label" htmlFor="e-ten">{t("Tentatives")}</label><input id="e-ten" type="number" min="1" className="input" {...champ("tentatives_max")} /><p className="text-xs text-slate-500 mt-1">{t("Nombre de passages autorisés.")}</p></div>
-            <div><label className="label" htmlFor="e-max">{t("Note maximale")}</label><input id="e-max" type="number" min="1" className="input" {...champ("note_max")} /></div>
+            <div><label className="label" htmlFor="e-max">{t("Note maximale")}</label><input id="e-max" type="number" className="input bg-slate-50" value={20} readOnly aria-describedby="e-max-aide" /><p id="e-max-aide" className="text-xs text-slate-500 mt-1">{t("Note calculée sur 20, puis affichée dans le barème de la classe (sur 10 si l'administration l'a choisi pour la maternelle ou le primaire).")}</p></div>
             <div><label className="label" htmlFor="e-seu">{t("Seuil de réussite (%)")}</label><input id="e-seu" type="number" min="0" max="100" className="input" {...champ("seuil_reussite")} /></div>
           </div>
           <div><label className="label" htmlFor="e-con">{t("Consignes")}</label><textarea id="e-con" className="input" rows={2} {...champ("consignes")} /></div>

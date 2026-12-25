@@ -33,11 +33,17 @@ describe("isValidGrade - bornes 0..20", () => {
     for (const v of ["0", "0.25", "10", "10.75", "19.99", "20"]) expect(isValidGrade(v)).toBe(true);
   });
   it("rejette hors bornes et vide", () => {
-    for (const v of ["", ".", "20.01", "21", "abc"]) expect(isValidGrade(v)).toBe(false);
+    for (const v of ["", ".", "20.01", "21", "abc", "100", "20.5"]) expect(isValidGrade(v)).toBe(false);
   });
-  it("neutralise le signe négatif (le « - » est retiré à la saisie)", () => {
-    expect(normalizeGradeInput("-1")).toBe("1"); // pas de note négative possible
-    expect(isValidGrade("-1")).toBe(true);
+  it("refuse une note négative au lieu de la transformer (déc. 2026 : « -2 » n'est plus lu 2)", () => {
+    for (const v of ["-1", "-2", "-0.01"]) expect(isValidGrade(v)).toBe(false);
+    expect(gradePayloadValue("-2")).toBeNull();
+  });
+  it("refuse une saisie mal tapée et plus de deux décimales (jamais corrigée en silence)", () => {
+    for (const v of ["1o", "10.5.5", "17.555", "1e1"]) expect(isValidGrade(v)).toBe(false);
+  });
+  it("accepte la virgule française et les espaces autour", () => {
+    for (const v of ["17,5", " 14,50 ", "20,00", "0,25"]) expect(isValidGrade(v)).toBe(true);
   });
 });
 

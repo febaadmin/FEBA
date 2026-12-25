@@ -34,6 +34,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.prod
+      # Commit déployé (fourni par le workflow de déploiement) : lu par /api/health/.
+      args:
+        FEBA_VERSION: ${FEBA_VERSION:-inconnue}
     # UNE image pour le backend, le worker et Beat : les trois exécutent
     # exactement le même code (elles étaient construites séparément).
     # FEBA_IMAGE_TAG permet le retour arrière vers l'image précédente.
@@ -113,6 +116,8 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile.prod
+      args:
+        FEBA_VERSION: ${FEBA_VERSION:-inconnue}
     image: feba-frontend:${FEBA_IMAGE_TAG:-current}
     container_name: feba_frontend_prod
     restart: unless-stopped

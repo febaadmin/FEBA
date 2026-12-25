@@ -1,5 +1,5 @@
 """
-Règles de notation FEBA — SOURCE UNIQUE DE VÉRITÉ (V8).
+Règles de notation FEBA — SOURCE UNIQUE DE VÉRITÉ.
 
 Deux notions distinctes, longtemps confondues :
 
@@ -12,11 +12,11 @@ B. COEFFICIENT D'UNE MATIÈRE (`Subject.coefficient`)
    Inchangé : il pondère les MATIÈRES entre elles dans la moyenne générale
    (Mathématiques coeff 4 vs Arts coeff 1). Il n'a rien à voir avec (A).
 
-Le barème d'AFFICHAGE dépend du niveau :
-   - niveaux 1 à 11 (Garderie → CM2) : bulletin sur 10 ;
-   - niveaux supérieurs (Collège…)   : bulletin sur 20.
-Les calculs internes restent TOUJOURS sur 20 ; la conversion n'a lieu qu'une
-seule fois, au moment de l'affichage.
+BARÈME (déc. 2026) : 20 par défaut pour tous les niveaux ; 10 seulement sur choix
+volontaire de l'administration, pour la maternelle et le primaire (voir
+apps.grades.bareme). Les valeurs sont toujours enregistrées et calculées sur 20 ;
+le barème ne change que la restitution. L'ancienne règle automatique « primaire sur
+10 » (V8) est supprimée. Les formules de moyenne sont dans apps.grades.moteur.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -25,15 +25,6 @@ ASSESSMENT_WEIGHT = 1
 
 # Barème de référence des calculs internes.
 REFERENCE_SCALE = Decimal("20")
-
-# (B) Cycles notés sur 10 / sur 20 — champ `Level.cycle`, indépendant de la
-# numérotation choisie par l'établissement.
-PRIMARY_CYCLES = frozenset({"maternelle", "primaire"})
-SECONDARY_CYCLES = frozenset({"college", "collège", "lycee", "lycée"})
-
-# Repli quand le cycle n'est pas renseigné : dernier niveau affiché sur 10
-# (CM2 = 11ᵉ niveau : Garderie, Maternelle 1 et 2, CI, CP, CE1, CE2, CM1, CM2…).
-PRIMARY_MAX_LEVEL_ORDER = 11
 
 
 def normalize_to_reference(value, max_value=REFERENCE_SCALE):
@@ -67,68 +58,30 @@ def subject_average(values, max_values=None):
     return sum(notes) / Decimal(len(notes))
 
 
-def get_grading_scale(level):
-    """Barème d'AFFICHAGE (10 ou 20) pour un niveau.
-
-    S'appuie sur des CHAMPS STABLES de `Level`, jamais sur le libellé de la
-    classe :
-
-    1. `Level.cycle` d'abord — c'est le champ qui porte le SENS (maternelle,
-       primaire, collège, lycée). Il est administrable et fiable.
-    2. `Level.order` en repli, pour un établissement qui n'aurait pas
-       renseigné le cycle : niveaux 1 à 11 (Garderie → CM2) → /10, au-delà
-       → /20.
-
-    `order` seul ne suffit PAS : c'est un rang d'affichage propre à chaque
-    établissement (le jeu de démonstration numérote CP1 = 0 … 3ème = 9), donc
-    un collège s'y retrouverait noté sur 10. Le cycle, lui, ne dépend pas de
-    la numérotation choisie.
-
-    Sans niveau identifiable, on conserve le barème de référence /20.
+def get_grading_scale(level=None, school_year=None):
     """
-    if level is None:
-        return REFERENCE_SCALE
-
-    cycle = getattr(level, "cycle", None)
-    if cycle:
-        cycle = str(cycle).strip().lower()
-        if cycle in SECONDARY_CYCLES:
-            return REFERENCE_SCALE
-        if cycle in PRIMARY_CYCLES:
-            return Decimal("10")
-
-    order = getattr(level, "order", None)
-    if order is None:
-        return REFERENCE_SCALE
-    try:
-        order = int(order)
-    except (TypeError, ValueError):
-        return REFERENCE_SCALE
-    if 1 <= order <= PRIMARY_MAX_LEVEL_ORDER:
-        return Decimal("10")
-    return REFERENCE_SCALE
-
-
-def convert_average_for_scale(value, scale):
-    """Convertit une moyenne interne /20 vers le barème d'affichage.
-
-    N'est appelée QU'UNE FOIS, à l'affichage (jamais en cascade).
+    Barème d'affichage d'un niveau pour une année : celui configuré par l'académie
+    (apps.grades.bareme), 20 par défaut. Sans année, 20 : aucun niveau n'est sur 10
+    automatiquement.
     """
-    if value is None:
-        return None
-    target = Decimal(str(scale or REFERENCE_SCALE))
-    converted = Decimal(str(value)) * target / REFERENCE_SCALE
-    return converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    from .bareme import bareme_cycle
+    return Decimal(bareme_cycle(school_year, getattr(level, "cycle", None)))
 
 
-def format_average(value, scale):
-    """Rendu « 6.00/10 » ou « 12.00/20 » (dénominateur explicite)."""
+def convert_average_for_scale(value, scale=REFERENCE_SCALE):
+    """Valeur sur 20 → barème d'affichage, au centième (délègue à apps.grades.bareme)."""
+    from .bareme import vers_affichage
+    return vers_affichage(value, int(Decimal(str(scale or REFERENCE_SCALE))))
+
+
+def format_average(value, scale=REFERENCE_SCALE):
+    """Rendu « 12.00/20 » (dénominateur explicite)."""
     converted = convert_average_for_scale(value, scale)
     if converted is None:
         return "-"
     return f"{converted:.2f}/{int(Decimal(str(scale)))}"
 
 
-def scale_label(scale):
-    """Libellé d'en-tête : « Moy. /10 » ou « Moy. /20 »."""
+def scale_label(scale=REFERENCE_SCALE):
+    """Libellé d'en-tête : « Moy. /20 »."""
     return f"Moy. /{int(Decimal(str(scale)))}"

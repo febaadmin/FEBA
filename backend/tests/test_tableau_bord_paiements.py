@@ -8,7 +8,7 @@ comptage avec son paiement) puis remboursée en partie ; transactions en
 attente et échouées ; échéancier (attendu, restant, taux) et absence
 d'échéancier (None, jamais 0) ; filtre par académie ; périodes ; droits.
 """
-from datetime import date
+from datetime import date, datetime, timezone as dt_timezone
 
 from django.db.models import Sum
 from rest_framework.test import APIClient
@@ -39,10 +39,14 @@ class TableauBordPaiementsTests(ReminderBase):
         Payment.objects.filter(pk=self.carte.pk).update(payment_date=D(2026, 11, 3))
         tx.refresh_from_db()
         tx.register_refund(2000)
-        PaymentTransaction.objects.create(academy=self.fha, student=self.cyril, payment_type="mensualite",
-                                          amount_minor=5000, status=PaymentTransaction.PENDING)
-        PaymentTransaction.objects.create(academy=self.fha, student=self.cyril, payment_type="mensualite",
-                                          amount_minor=3000, status=PaymentTransaction.FAILED)
+        attente = PaymentTransaction.objects.create(academy=self.fha, student=self.cyril, payment_type="mensualite",
+                                                    amount_minor=5000, status=PaymentTransaction.PENDING)
+        echouee = PaymentTransaction.objects.create(academy=self.fha, student=self.cyril, payment_type="mensualite",
+                                                    amount_minor=3000, status=PaymentTransaction.FAILED)
+        # Créées DANS la période calculée (jusqu'au 15/12/2026, AUJ) : sans cette date fixe, le
+        # test dépendait du jour d'exécution (en échec à partir du 16/12/2026).
+        PaymentTransaction.objects.filter(pk__in=[attente.pk, echouee.pk]).update(
+            created_at=datetime(2026, 12, 1, 10, 0, tzinfo=dt_timezone.utc))
 
     def calc(self, academies=None, periode="12m", **kw):
         return calculer(academies or [self.feba, self.fha], periode, aujourd_hui=AUJ, **kw)
