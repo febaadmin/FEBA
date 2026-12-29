@@ -403,6 +403,15 @@ jobs:
         run: |
           docker run --rm --entrypoint sh feba-backend:ci -c \
             'python --version && soffice --version && python -c "import django, reportlab, pypdf; print(django.get_version())"'
+      - name: Gabarits bureautiques avec le LibreOffice de l'image de production
+        # Le job Backend teste avec le LibreOffice de l'exécuteur (26.2 le 25/12/2026) ; l'image en
+        # embarquait un autre (26.8), avec lequel 14 de ces tests échouaient sans que la CI le voie.
+        run: |
+          docker run --rm --user 0 --entrypoint sh \
+            -e DJANGO_ENV=test -e DJANGO_SETTINGS_MODULE=feba_project.settings.test_sqlite \
+            -e SECRET_KEY=ci-secret-key-not-for-production-use-000000000000000000 \
+            feba-backend:ci -c 'pip install -q --root-user-action=ignore -r requirements/dev.txt \
+              && pytest -q -rs -p no:cacheprovider tests/test_template_conversion.py tests/test_conversion_polices.py'
       - name: L'image backend contient le correctif Pillow GHSA-rr9w-vmjp-9cg9
         run: |
           docker run --rm --entrypoint sh feba-backend:ci -c \

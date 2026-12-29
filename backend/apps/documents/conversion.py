@@ -649,6 +649,39 @@ def _text_of(obj, textpage):
     return buffer.raw[:size].decode("utf-16-le", "replace").rstrip("\x00")
 
 
+def _distinct_font_names(pdf_bytes):
+    """
+    Donne un nom unique à chaque police INCORPORÉE du PDF.
+
+    LibreOffice 26.8 découpe une même police en plusieurs sous-ensembles
+    (« CAAAAA+Carlito-Regular », « DAAAAA+Carlito-Regular »…) dont les codes de
+    caractères diffèrent. En régénérant une page, PDFium les confond parce
+    qu'ils portent le même nom hors préfixe : « Délivré le » devenait illisible.
+    Le dessin des lettres vient du fichier de police incorporé : le nom n'a
+    aucun effet sur le rendu. Une police non incorporée garde le sien.
+    """
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_bytes)))
+    for number, obj in enumerate(writer._objects):
+        if not isinstance(obj, dict) or obj.get("/Type") != "/Font" or "/BaseFont" not in obj:
+            continue
+        # Police composite : le descripteur est porté par la police descendante.
+        holders = [d.get_object() for d in obj.get("/DescendantFonts", [])] or [obj]
+        descriptors = [h["/FontDescriptor"].get_object() for h in holders if "/FontDescriptor" in h]
+        if not any(k in d for d in descriptors for k in ("/FontFile", "/FontFile2", "/FontFile3")):
+            continue
+        name = NameObject(f"{obj['/BaseFont']}-{number}")
+        for target in (obj, *holders):
+            target[NameObject("/BaseFont")] = name
+        for descriptor in descriptors:
+            descriptor[NameObject("/FontName")] = name
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
 def remove_marker_objects(pdf_bytes):
     """
     Retire du PDF les objets texte qui ne contiennent QUE des marqueurs.
@@ -659,7 +692,7 @@ def remove_marker_objects(pdf_bytes):
     import pypdfium2.raw as raw
 
     only_markers = re.compile(r"\s*(\{\{\s*[A-Za-z_][A-Za-z0-9_]*\s*\}\}\s*)+")
-    document = pdfium.PdfDocument(pdf_bytes)
+    document = pdfium.PdfDocument(_distinct_font_names(pdf_bytes))
     removed = 0
     modified = set()
     try:
